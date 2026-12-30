@@ -3,7 +3,7 @@ const http=require('http'),fs=require('fs'),path=require('path'),crypto=require(
 const PORT=process.env.PORT||3000;
 const UNLOCK_CODE=(process.env.UNLOCK_CODE||'').trim()||null;
 const ADMIN_CODE=(process.env.ADMIN_CODE||'').trim()||UNLOCK_CODE;
-const OWNER_EMAIL=((process.env.OWNER_EMAIL||'asas7636771@gmail.com').trim().toLowerCase())||null;
+const OWNER_EMAIL=((process.env.OWNER_EMAIL||'').trim().toLowerCase())||null; // owner only from env, no hardcoded personal email
 const DATA_FILE=process.env.DATA_FILE||path.join(__dirname,'data.json');
 let adminData={codes:[]};
 try{if(fs.existsSync(DATA_FILE)){const j=JSON.parse(fs.readFileSync(DATA_FILE,'utf8'));if(j&&Array.isArray(j.codes))adminData=j}}catch(e){console.error('data.json 讀取失敗，從空清單開始：'+e.message)}
@@ -60,7 +60,7 @@ async function loadData(force=false){
     }));
     const list=[...stocks.values()].filter(s=>s.code&&s.name&&s.close!=null);
     for(const s of list)enrich(s);
-    const data={stocks:list,byCode:new Map(list.map(s=>[s.code,s])),warnings,fetchedAt:new Date().toISOString(),dataDate:list.find(s=>s.date)?.date||null};
+    const data={stocks:list,byCode:new Map(list.map(s=>[s.code,s])),warnings,fetchedAt:new Date().toISOString(),dataDate:rocDate(list.find(s=>s.date)?.date)||null,dataDates:{'上市':rocDate(list.find(s=>s.market==='上市'&&s.date)?.date)||null,'上櫃':rocDate(list.find(s=>s.market==='上櫃'&&s.date)?.date)||null},universe:{total:list.length,listed:list.filter(s=>s.market==='上市').length,otc:list.filter(s=>s.market==='上櫃').length}};
     if(list.length){cache=data;cacheAt=Date.now()}else if(cache){cache.warnings=warnings.concat('本次更新失敗，顯示上次成功資料');return cache}
     return data;
   })().finally(()=>inflight=null);
@@ -82,9 +82,9 @@ function score(s){
   if(s.closePos!=null)trend+=(s.closePos-50)*0.3;
   if(s.pe!=null&&s.pe>0)valuation+=clamp((20-s.pe)*1.6,-35,30);else if(s.pe!=null&&s.pe<=0)valuation-=25;
   if(s.pb!=null)valuation+=clamp((1.8-s.pb)*12,-25,20);
-  if(s.yield!=null)valuation+=clamp((s.yield-3)*4,-12,22);
-  if(s.revYoY!=null)growth+=clamp(s.revYoY*0.55,-35,38);
-  if(s.revCumYoY!=null)growth+=clamp(s.revCumYoY*0.45,-25,28);
+  if(s.yield!=null&&s.yield<=20)valuation+=clamp((s.yield-3)*4,-12,22);else if(s.yield!=null)valuation-=20;
+  if(s.revYoY!=null&&Math.abs(s.revYoY)<=250)growth+=clamp(s.revYoY*0.55,-35,38);else if(s.revYoY!=null)growth-=25;
+  if(s.revCumYoY!=null&&Math.abs(s.revCumYoY)<=250)growth+=clamp(s.revCumYoY*0.45,-25,28);else if(s.revCumYoY!=null)growth-=20;
   if(s.volume!=null)liquidity+=clamp(Math.log10(Math.max(s.volume,1))-5.5,-25,35)*10;
   if(s.rangePct!=null&&s.rangePct>6)liquidity-=12;
   const d={trend:Math.round(clamp(trend,0,100)),valuation:Math.round(clamp(valuation,0,100)),growth:Math.round(clamp(growth,0,100)),liquidity:Math.round(clamp(liquidity,0,100))};
@@ -179,7 +179,7 @@ function analyze(s,realtime=null){
   const d=score(s),sig=signals(s);
   const verdict=d.total>=70?'體質偏強，值得深入研究':d.total>=55?'中性偏好，等更好價格或更多證據':d.total>=40?'中性偏弱，先觀察不急':'風險偏高，先避開或只小部位研究';
   return{...publicStock(s),realtime,scores:d,verdict,...sig,detail:buildDetail(s,realtime),
-    keyLevels:{support:s.low,resistance:s.high,prevClose:s.prevClose,limitUp:s.prevClose?round(s.prevClose*1.1):null,limitDown:s.prevClose?round(s.prevClose*0.9):null,
+    keyLevels:{support:s.low,resistance:s.high,prevClose:s.prevClose,limitUp:s.prevClose?tickRound(s.prevClose*1.1):null,limitDown:s.prevClose?tickRound(s.prevClose*0.9):null,
       note:'支撐看今日低點、壓力看今日高點；跌破低點且量放大代表短線轉弱，突破高點且量跟上才算有效轉強。'},
     valuationNote:s.pe==null?'估值資料不足，不能只用價格高低判斷便宜。':s.pe<=12?'估值在便宜區，重點是確認獲利能否維持。':s.pe>=35?'估值已反映高度成長預期，重點是財報能否超越預期。':'估值在中間區，股價方向主要由營收與獲利變化決定。',
     watch:['下個月營收年增是否延續','成交量是否連續放大或萎縮','股價是否站穩今日高低點區間','法說會與財報毛利率變化'],
@@ -187,8 +187,12 @@ function analyze(s,realtime=null){
     disclaimer:'公開資料整理，不是買賣建議、不保證獲利。'};
 }
 function publicStock(s){const{...x}=s;return x}
+function tickSize(price){return price<10?0.01:price<50?0.05:price<100?0.1:price<500?0.5:price<1000?1:5}
+function tickRound(price){if(price==null||!Number.isFinite(price))return null;const t=tickSize(price);return round(Math.round(price/t)*t,2)}
+function isAnomalous(s){return (s.yield!=null&&s.yield>20)||(s.revYoY!=null&&Math.abs(s.revYoY)>250)||(s.revCumYoY!=null&&Math.abs(s.revCumYoY)>250)||(s.pb!=null&&(s.pb<=0||s.pb>30))}
+function evidenceComplete(s){const sig=signals(s);const real=sig.strengths.filter(x=>!x.title.includes('證據不足'));return{ok:real.length>=2&&s.revYoY!=null&&s.revCumYoY!=null&&s.pe!=null&&s.pb!=null&&s.yield!=null&&s.volume!=null&&s.value!=null&&!!s.industry&&!!s.date,realStrengths:real.length}}
 function dailyPicks(pool){
-  const cand=pool.filter(s=>(s.volume||0)>=500000&&s.pe>0&&s.pe<=30&&(s.revYoY==null||s.revYoY>-5)&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
+  const cand=pool.filter(s=>s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=500000&&(s.value||0)>=10000000&&s.pe>0&&s.pe<=30&&s.revYoY!=null&&s.revYoY>-5&&s.revCumYoY!=null&&s.revCumYoY>-5&&!isAnomalous(s)&&evidenceComplete(s).ok&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
   const ranked=cand.map(s=>{const d=score(s);const composite=Math.round(d.growth*.35+d.valuation*.3+d.trend*.2+d.liquidity*.15);
     const reasons=[];
     if(s.revYoY>=10)reasons.push(`月營收年增 ${round(s.revYoY,1)}%`);
@@ -197,11 +201,11 @@ function dailyPicks(pool){
     if(s.pe<=15)reasons.push(`本益比 ${round(s.pe,1)} 倍不貴`);
     if(s.changePct>0&&s.closePos>=60)reasons.push(`趨勢向上、收盤位置 ${s.closePos}%`);
     if(!reasons.length)reasons.push(`綜合分數 ${composite}，成長、估值與量能相對均衡`);
-    const watchPrice=round(Math.min(s.close*0.98,(s.low||s.close)*1.01));
-    const stopLoss=round(Math.max(s.close*0.92,(s.low||s.close)*0.97));
-    return{...publicStock(s),composite,whyProfit:`有賺頭潛力來自：${reasons.join('、')}。營收或配息提供基本面支撐，估值未過熱時，市場比較有機會給評價上修；這是潛力，不是保證賺。`,
-      watchPrice,stopLoss,risk:`跌破停損參考 ${stopLoss} 元或放量跌破今日低點 ${s.low??'—'} 元，代表短線轉弱，先停損或減碼，不要攤平硬凹。`,
-      noBuy:`不買情況：開盤直接跳漲超過 5%、月營收轉衰退、本益比衝上 30 倍以上，或大盤重挫時，先等回檔到觀察價附近再研究。`}});
+    const watchPrice=tickRound(Math.min(s.close*0.98,(s.low||s.close)*1.01));
+    const stopLoss=tickRound(Math.max(s.close*0.92,(s.low||s.close)*0.97));
+    return{...publicStock(s),composite,whyProfit:`為什麼相對有利（研究清單，不是保證賺）：${reasons.join('、')}。營收或配息提供基本面支撐，估值未過熱時，市場比較有機會給評價上修；這是潛力，不是保證賺。`,
+      watchPrice,stopLoss,risk:`風險參考價（已依升降單位取整）跌破 ${stopLoss} 元或放量跌破今日低點 ${s.low??'—'} 元，代表短線轉弱，先停損或減碼，不要攤平硬凹。`,
+      noBuy:`不研究／不買情況：開盤直接跳漲超過 5%、月營收轉衰退、本益比衝上 30 倍以上，或大盤重挫時，先等回檔到觀察價附近再研究。`}});
   ranked.sort((a,b)=>b.composite-a.composite);
   const out=[],industries=new Set();
   for(const s of ranked){if(out.length>=3)break;if(s.industry&&industries.has(s.industry)&&ranked.length>10)continue;out.push(s);if(s.industry)industries.add(s.industry)}
@@ -214,15 +218,15 @@ function board(data,unlocked=false,owner=false){
   const used=new Set();
   const pick=(fn,reason)=>pool.filter(s=>!used.has(s.code)).map(s=>[fn(s),s]).filter(([v])=>v!=null&&Number.isFinite(v)).sort((a,b)=>b[0]-a[0]).slice(0,3).map(([,s])=>{used.add(s.code);return{...publicStock(s),reason:reason(s)}});
   const cats=[
-    {key:'growth',title:'成長最強',desc:'月營收與累計營收一起看，不挑一次性暴衝',items:pick(s=>(s.revYoY!=null&&s.revYoY<250&&s.revCumYoY>0&&(s.pe==null||s.pe<45))?s.revYoY+s.revCumYoY:null,s=>`月營收年增 ${round(s.revYoY,1)}%、累計 ${round(s.revCumYoY,1)}%，股價 ${s.close} 元一張約 ${(s.lotCost/10000).toFixed(1)} 萬，成長有數字支撐。`)},
-    {key:'dividend',title:'配息大方',desc:'殖利率高，同時本益比不能太誇張',items:pick(s=>(s.yield>=3.5&&s.pe>0&&s.pe<28)?s.yield*3-s.pe*0.2:null,s=>`殖利率 ${round(s.yield,2)}%、本益比 ${round(s.pe,1)} 倍，配息與估值相對平衡。`)},
-    {key:'cheap',title:'價格便宜',desc:'本益比與股價淨值比低，先看容錯空間',items:pick(s=>(s.pe>0&&s.pe<18&&s.pb!=null)?(18-s.pe)*2+(2-s.pb)*8+(s.yield||0):null,s=>`本益比 ${round(s.pe,1)} 倍、股價淨值比 ${round(s.pb,2)} 倍，評價不高，錯了也比較有緩衝。`)},
-    {key:'trend',title:'趨勢最強',desc:'今日漲幅、收盤位置與成交量一起看',items:pick(s=>(s.changePct!=null&&s.changePct>0)?s.changePct*10+(s.closePos||0)*0.3+Math.log10(s.volume||1)*5:null,s=>`今日漲 ${round(s.changePct,2)}%、收盤位置 ${s.closePos??'—'}%，買盤態度積極；追高前先看壓力位。`)},
+    {key:'growth',title:'成長最強',desc:'月營收與累計營收一起看，不挑一次性暴衝',items:pick(s=>(s.revYoY!=null&&Math.abs(s.revYoY)<=250&&s.revCumYoY>0&&Math.abs(s.revCumYoY)<=250&&!isAnomalous(s)&&(s.pe==null||s.pe<45))?s.revYoY+s.revCumYoY:null,s=>`月營收年增 ${round(s.revYoY,1)}%、累計 ${round(s.revCumYoY,1)}%，股價 ${s.close} 元一張約 ${(s.lotCost/10000).toFixed(1)} 萬，成長有數字支撐。`)},
+    {key:'dividend',title:'配息大方',desc:'殖利率高，同時本益比不能太誇張',items:pick(s=>(s.yield>=3.5&&s.yield<=20&&s.pe>0&&s.pe<28&&!isAnomalous(s))?s.yield*3-s.pe*0.2:null,s=>`殖利率 ${round(s.yield,2)}%、本益比 ${round(s.pe,1)} 倍，配息與估值相對平衡。`)},
+    {key:'cheap',title:'價格便宜',desc:'本益比與股價淨值比低，先看容錯空間',items:pick(s=>(s.pe>0&&s.pe<18&&s.pb!=null&&!isAnomalous(s))?(18-s.pe)*2+(2-s.pb)*8+(s.yield||0):null,s=>`本益比 ${round(s.pe,1)} 倍、股價淨值比 ${round(s.pb,2)} 倍，評價不高，錯了也比較有緩衝。`)},
+    {key:'trend',title:'今日強勢（小心追高）',desc:'今日漲幅、收盤位置與成交量一起看',items:pick(s=>(s.changePct!=null&&s.changePct>0&&s.changePct<8&&!isAnomalous(s))?s.changePct*10+(s.closePos||0)*0.3+Math.log10(s.volume||1)*5:null,s=>`今日漲 ${round(s.changePct,2)}%、收盤位置 ${s.closePos??'—'}%，買盤態度積極；追高前先看壓力位。`)},
   ];
   const daily=dailyPicks(pool);
   const shownDaily=daily.map(s=>({...s,locked:false,free:true}));
   const shownCats=cats;
-  return{unlocked:true,free:true,owner:!!owner,paywall:null,daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
+  return{unlocked:true,free:true,owner:!!owner,paywall:null,daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,dataDates:data.dataDates,universe:data.universe,fetchedAt:data.fetchedAt,warnings:data.warnings,
     rule:'完全免費使用：註冊後每日3支、精選12與搜尋分析全部開放。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買；非投資建議、不保證獲利。'};
 }
 async function misStock(code){
