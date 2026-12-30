@@ -57,10 +57,17 @@ async function loadData(force=false){
       ['上櫃基本資料','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r.CompanyAbbreviation,'上櫃');s.profile={fullName:txt(r.CompanyName),chairman:txt(r.Chairman),generalManager:txt(r.GeneralManager),spokesman:txt(r.Spokesman),spokesmanTitle:txt(r.TitleOfSpokesman),founded:rocDate(r.DateOfIncorporation),listedDate:rocDate(r.DateOfListing),capital:num(r['Paidin.Capital.NTDollars']),accountingFirm:txt(r.AccountingFirm),website:txt(r.WebAddress),profileDate:rocDate(r.Date),source:'櫃買中心 OpenAPI mopsfin_t187ap03_O 上櫃公司基本資料'}}}] ,
       ['上櫃董事長兼任','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap33_O',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r.CompanyName,'上櫃');s.chairDualRole=txt(r['董事長是否兼任總經理']);s.chairDualDate=rocDate(r.Date)}}],
       ['上櫃治理規程','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap32_O',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r.CompanyName,'上櫃');s.govRules=s.govRules||[];const v=txt(r['公司治理之相關規程規則']);if(v&&!s.govRules.includes(v))s.govRules.push(v);s.govRulesDate=rocDate(r.Date)}}],
+      ['上櫃董事會ESG','https://www.tpex.org.tw/openapi/v1/t187ap46_O_6',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上櫃');s.board={reportYear:txt(r['報告年度']),seats:num(r['董事席次(含獨立董事)(席)']),independentSeats:num(r['獨立董事席次(席)']),femaleSeats:num(r['女性董事席次及比率-席']),femalePct:num(r['女性董事席次及比率-比率']),attendancePct:num(r['董事出席董事會出席率']),trainingPct:num(r['董監事進修時數符合進修要點比率']),date:rocDate(r['出表日期']),source:'櫃買中心 OpenAPI t187ap46_O_6 ESG-董事會'}}}] ,
+      ['上櫃功能性委員會','https://www.tpex.org.tw/openapi/v1/t187ap46_O_9',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上櫃');s.committees={reportYear:txt(r['報告年度']),compSeats:num(pickField(r,['薪酬委員會席次(席)','薪酬委員會席次'])),compIndependentSeats:num(pickField(r,['薪酬委員會獨立董事席次(席)','薪酬委員會獨立董事席次'])),compAttendancePct:num(r['薪酬委員會出席率']),auditSeats:num(pickField(r,['審計委員會席次(席)','審計委員會席次'])),auditAttendancePct:num(r['審計委員會出席率']),date:rocDate(r['出表日期']),source:'櫃買中心 OpenAPI t187ap46_O_9 ESG-功能性委員會'}}}] ,
+      ['上櫃人力發展','https://www.tpex.org.tw/openapi/v1/t187ap46_O_5',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上櫃');s.labor={reportYear:txt(r['報告年度']),benefitAvgK:num(r['員工福利平均數(仟元/人)']),salaryAvgK:num(pickField(r,['員工薪資平均數(仟元/人) ','員工薪資平均數(仟元/人)'])),nonManagerSalaryAvgK:num(pickField(r,['非擔任主管職務之全時員工薪資平均數(仟元/人) ','非擔任主管職務之全時員工薪資平均數(仟元/人)'])),nonManagerSalaryMedianK:num(pickField(r,['非擔任主管之全時員工薪資中位數(仟元/人) ','非擔任主管之全時員工薪資中位數(仟元/人)'])),femaleManagerPct:num(r['管理職女性主管佔比']),date:rocDate(r['出表日期']),source:'櫃買中心 OpenAPI t187ap46_O_5 ESG-人力發展'}}}] ,
     ];
     await Promise.all(jobs.map(async([label,url,apply])=>{
-      try{const rows=await fetchJSON(url,30000);if(!Array.isArray(rows)||!rows.length)throw new Error('空資料');apply(rows)}
-      catch(e){warnings.push(label+'抓取失敗（'+e.message+'），該部分不列入判讀')}
+      let lastErr=null;
+      for(let attempt=0;attempt<2;attempt++){
+        try{const rows=await fetchJSON(url,45000);if(!Array.isArray(rows)||!rows.length)throw new Error('空資料');apply(rows);lastErr=null;break}
+        catch(e){lastErr=e;if(attempt===0)await new Promise(r=>setTimeout(r,1500))}
+      }
+      if(lastErr)warnings.push(label+'抓取失敗（'+lastErr.message+'），該部分標未知、不列入判讀');
     }));
     const list=[...stocks.values()].filter(s=>s.code&&s.name&&s.close!=null);
     for(const s of list)enrich(s);
@@ -148,7 +155,7 @@ function buildDetail(s,realtime){
   if(s.board){
     const b=s.board,indPct=(b.seats&&b.independentSeats!=null)?round(b.independentSeats/b.seats*100,1):null;
     govEvidence.push({label:'董事會組成',value:`董事 ${b.seats??'未知'} 席、獨立董事 ${b.independentSeats??'未知'} 席${indPct!=null?'（'+indPct+'%）':''}、女性董事 ${b.femaleSeats??'未知'} 席（${b.femalePct??'未知'}%）、出席率 ${b.attendancePct??'未知'}%、進修符合比率 ${b.trainingPct??'未知'}%`,source:b.source+'，報告年度 '+((b.reportYear&&/^\d{3}$/.test(b.reportYear))?(Number(b.reportYear)+1911):(b.reportYear||'未知')),date:b.date,interpretation:indPct!=null&&indPct>=50?'獨立董事過半，形式上監督力量較強；仍不能保證實際獨立性。':indPct!=null?'獨立董事未過半，監督力量要再看審計委員會與大股東結構。':'席次資料不完整，不能判定。'});
-  }else if(!isETF)govUnknown.push('董事會席次/獨立董事/出席率：'+(s.market==='上櫃'?'櫃買公開欄位本頁未納入':'公開欄位未抓到')+'，標未知，不推測。');
+  }else if(!isETF)govUnknown.push('董事會席次/獨立董事/出席率公開欄位未抓到，標未知，不推測。');
   if(s.committees){
     const c=s.committees;
     govEvidence.push({label:'功能性委員會',value:`審計委員會 ${c.auditSeats??'未知'} 席、出席率 ${c.auditAttendancePct??'未知'}%；薪酬委員會 ${c.compSeats??'未知'} 席（獨立董事 ${c.compIndependentSeats??'未知'} 席）、出席率 ${c.compAttendancePct??'未知'}%`,source:c.source,date:c.date,interpretation:(c.auditSeats>0&&c.compSeats>0)?'有審計與薪酬委員會，財報與高階薪酬有專責監督機制。':'委員會資料不完整，不能判定監督是否足夠。'});
