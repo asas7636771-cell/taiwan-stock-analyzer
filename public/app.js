@@ -33,12 +33,13 @@ async function login(){
 const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=2)=>v==null?'—':Number(v).toLocaleString('zh-TW',{maximumFractionDigits:d});
 async function api(p){const sep=p.includes('?')?'&':'?';const url=unlocked()?p+sep+'unlocked=1':p;
-  const headers={};const c=localStorage.getItem('stockUnlockCode');if(c)headers['x-unlock-code']=c;
+  const headers={};const c=localStorage.getItem('stockUnlockCode');if(c)headers['x-unlock-code']=c;if(session())headers['x-user-email']=session();
   const r=await fetch(url,{headers});const j=await r.json().catch(()=>({}));
   if(r.status===402){const e=new Error(j.error||'付費內容');e.locked=true;e.paywall=j;throw e}
   if(!r.ok)throw new Error(j.error||'讀取失敗');return j}
 async function loadPaywall(){
-  try{const c=await (await fetch('/api/config')).json();
+  try{const c=await (await fetch('/api/config',{headers:session()?{'x-user-email':session()}:{}})).json();
+    if(c.owner){$('payState').innerHTML='<b>👑 站長會員：全部開放，不用付費。</b>';$('subscribeBox').innerHTML='';document.querySelector('#paywall h2').innerHTML='👑 站長會員 <span class="hint">全部開放</span>';return}
     if(unlocked()){$('payState').innerHTML='<b>✅ 已解鎖，全部內容開放。</b>';$('subscribeBox').innerHTML='';return}
     $('subscribeBox').innerHTML=c.checkoutReady?`<a class="subscribe" href="${esc(c.checkoutUrl)}">訂閱 ${esc(c.price)} 解鎖全部</a>`:'<span class="subscribe disabled">訂閱即將開放</span> <span class="hint">付款連結尚未設定，現在不能付款</span>';
   }catch(e){$('subscribeBox').innerHTML='<span class="subscribe disabled">訂閱即將開放</span>'}
