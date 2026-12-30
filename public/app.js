@@ -39,6 +39,27 @@ async function loadBoard(){
     const first=(b.daily3||[])[0]||b.categories.flatMap(c=>c.items)[0];if(first)await analyze(first.code,false);
   }catch(e){$('status').textContent='資料讀取失敗：'+e.message;$('analysis').textContent='公開資料暫時抓不到，請稍後重新整理。系統不會用假資料冒充。'}
 }
+
+const evList=arr=>(arr&&arr.length)?`<ul class="evlist">${arr.map(x=>`<li><b>${esc(x.label)}</b><br><span class="evidence">${esc(x.value)}</span><br><span class="why">判讀：${esc(x.interpretation)}</span><br><small class="hint">來源：${esc(x.source)}${x.date?'｜資料日期 '+esc(x.date):''}</small></li>`).join('')}</ul>`:'<p class="hint">公開欄位未抓到，標未知，不推測。</p>';
+const unknownList=arr=>(arr&&arr.length)?`<div class="unknownbox"><b>❓ 未知（不要當沒問題）</b><ul>${arr.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:'';
+function detailHTML(a){
+  const d=a.detail;if(!d)return '<p class="hint">詳細資料（制度/責任制/行情）未回傳，標未知。</p>';
+  const q=d.quote||{},g=d.governance||{},w=d.workSystem||{},rs=w.responsibilitySystem||{};
+  return `
+  <section class="detailsec"><h3>📊 股票行情（分清楚日期）</h3>
+  <div class="metrics">${[['資料日期',q.date],['開盤',q.open],['最高',q.high],['最低',q.low],['收盤',q.close],['昨收',q.prevClose],['漲跌',q.change],['成交量(張)',q.volumeLots],['成交金額',q.value],['成交筆數',q.transactions]].map(([k,v])=>`<div class="metric"><small>${k}</small><div>${typeof v==='string'?esc(v):fmt(v)}</div></div>`).join('')}</div>
+  <p>漲跌幅 ${pct(q.changePct)}｜震幅 ${fmt(q.rangePct)}%｜收盤位置 ${fmt(q.closePos,0)}%｜一張約 ${q.lotCost?fmt(q.lotCost/10000,1):'—'} 萬元<br><small class="hint">來源：${esc(q.source)}。${esc(q.note)}</small></p></section>
+  <section class="detailsec"><h3>🏛️ 公司制度／治理好不好（只看證據）</h3><p><b>${esc(g.verdict||'資料不足，不能判定')}</b></p>${evList(g.evidence)}${unknownList(g.unknowns)}</section>
+  <section class="detailsec"><h3>🧑‍🏭 責任制與勞動制度</h3>
+  <div class="unknownbox"><b>❓ ${esc(rs.label||'責任制：未知（公開資料查不到）')}</b><p>${esc(rs.evidence||'')}</p><p>${esc(rs.why||'')}</p></div>
+  ${evList(w.laborEvidence)}${unknownList(w.unknowns)}</section>`;
+}
+function risksHTML(a){
+  const r=a.detail&&a.detail.risks;
+  if(!r||!r.length)return '';
+  return `<section class="detailsec"><h3>🚨 風險（分清楚，不要亂給）</h3><ol>${r.map(x=>`<li><b>${esc(x.title)}</b><br><span class="evidence">證據：${esc(x.evidence)}</span><br><span class="why">為什麼：${esc(x.why)}</span></li>`).join('')}</ol></section>`;
+}
+
 async function analyze(code,scroll=true){
   $('analysis').innerHTML='正在分析 '+esc(code)+' …';
   try{const {analysis:a,warnings}=await api('/api/analyze?code='+encodeURIComponent(code));
@@ -49,9 +70,11 @@ async function analyze(code,scroll=true){
     <div class="bigprice">${fmt(price)} 元 ${pct(a.changePct)}</div><div>${esc(rt.note||'收盤統計')}${rt.time?'・'+esc(rt.time):''}｜一張約 ${((price*1000)/10000).toFixed(1)} 萬元</div>
     <p><b>結論：</b>${esc(a.verdict)}</p></div><div class="score" style="--p:${a.scores.total}"><span>${a.scores.total}</span></div></div>
     <div class="metrics">${[['開盤',a.open],['最高',a.high],['最低',a.low],['成交量(張)',a.volume?Math.round(a.volume/1000):null],['本益比',a.pe],['殖利率%',a.yield],['股價淨值比',a.pb],['月營收年增%',a.revYoY],['累計營收年增%',a.revCumYoY],['收盤位置%',a.closePos]].map(([k,v])=>`<div class="metric"><small>${k}</small><div>${fmt(v)}</div></div>`).join('')}</div>
+    ${detailHTML(a)}
     <h3>四面向判讀</h3>${dims.map(([k,v])=>`<div class="dim"><span>${k}</span><div class="bar"><i style="width:${v}%"></i></div><b>${v}</b></div>`).join('')}
     <div class="grid"><div class="good"><h3>✅ 三個優勢</h3><ol>${a.strengths.map(x=>`<li><b>${esc(x.title)}</b><br><span class="evidence">證據：${esc(x.evidence)}</span><br><span class="why">為什麼：${esc(x.why)}</span></li>`).join('')}</ol></div>
     <div class="bad"><h3>⚠️ 三個劣勢</h3><ol>${a.weaknesses.map(x=>`<li><b>${esc(x.title)}</b><br><span class="evidence">證據：${esc(x.evidence)}</span><br><span class="why">為什麼：${esc(x.why)}</span></li>`).join('')}</ol></div></div>
+    ${risksHTML(a)}
     <h3>關鍵價位</h3><p>支撐 ${fmt(a.keyLevels.support)}｜壓力 ${fmt(a.keyLevels.resistance)}｜昨收 ${fmt(a.keyLevels.prevClose)}｜漲停參考 ${fmt(a.keyLevels.limitUp)}｜跌停參考 ${fmt(a.keyLevels.limitDown)}<br>${esc(a.keyLevels.note)}</p>
     <h3>估值判讀</h3><p>${esc(a.valuationNote)}</p>
     <h3>接下來最該盯</h3><ul>${a.watch.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
