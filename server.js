@@ -23,6 +23,10 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const round=(v,d=2)=>v==null?null:Math.round(v*10**d)/10**d;
 const txt=v=>{const t=String(v??'').trim();return(!t||t==='－'||t==='-'||t==='—')?null:t};
 function rocDate(v){const t=String(v??'').trim();let m=t.match(/^(\d{3})(\d{2})(\d{2})$/);if(m)return `${Number(m[1])+1911}-${m[2]}-${m[3]}`;m=t.match(/^(\d{4})(\d{2})(\d{2})$/);if(m)return `${m[1]}-${m[2]}-${m[3]}`;m=t.match(/^(\d{3})(\d{2})$/);if(m)return `${Number(m[1])+1911}-${m[2]}`;return txt(t)}
+function taipeiNow(){return new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Taipei'}))}
+function taipeiDateStr(d=new Date()){return d.toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'})}
+function taipeiTimeStr(d=new Date()){return d.toLocaleTimeString('zh-TW',{timeZone:'Asia/Taipei',hour12:false})}
+function marketStatus(){const n=taipeiNow(),day=n.getDay(),mins=n.getHours()*60+n.getMinutes();const weekday=day>=1&&day<=5;const open=weekday&&mins>=540&&mins<=810;return{isOpen:open,today:taipeiDateStr(),nowTaipei:taipeiDateStr()+' '+taipeiTimeStr(),label:open?'盤中（週一至週五09:00-13:30，國定假日/休市日以證交所公告為準）':weekday?(mins<540?'尚未開盤':'已收盤'):'非交易日（週末）',note:'MIS公開行情約5秒延遲，只供研究參考，不是即時下單行情。'}}
 const pickField=(r,keys)=>{for(const k of keys){if(r[k]!=null&&txt(r[k])!=null)return r[k]}return null};
 async function fetchJSON(url,ms=14000){
   const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
@@ -73,7 +77,7 @@ function enrich(s){
   s.closePos=(s.high>s.low)?round((s.close-s.low)/(s.high-s.low)*100,0):null;
   s.lotCost=s.close!=null?Math.round(s.close*1000):null;
   s.isETF=/^00/.test(s.code);
-  s.score=score(s).total;
+  s.anomalies=anomalyReasons(s);s.score=score(s).total;
   return s;
 }
 function score(s){
@@ -88,11 +92,12 @@ function score(s){
   if(s.volume!=null)liquidity+=clamp(Math.log10(Math.max(s.volume,1))-5.5,-25,35)*10;
   if(s.rangePct!=null&&s.rangePct>6)liquidity-=12;
   const d={trend:Math.round(clamp(trend,0,100)),valuation:Math.round(clamp(valuation,0,100)),growth:Math.round(clamp(growth,0,100)),liquidity:Math.round(clamp(liquidity,0,100))};
+  if(anomalyReasons(s).length){d.trend=Math.max(0,d.trend-20);d.valuation=Math.max(0,d.valuation-20);d.growth=Math.max(0,d.growth-20)}
   d.total=Math.round(d.trend*.25+d.valuation*.3+d.growth*.3+d.liquidity*.15);
   return d;
 }
 function signals(s){
-  const good=[],bad=[];
+  const good=[],bad=[];const _an=anomalyReasons(s);if(_an.length)bad.push({w:99,title:'異常值已排除於精選',evidence:_an.join('；'),why:'異常數字常見於基期、特別股利、處置或資料口徑問題，未查清前不當優勢、不進每日3支與精選。'});
   const add=(arr,w,title,evidence,why)=>arr.push({w,title,evidence,why});
   if(s.revYoY!=null){if(Math.abs(s.revYoY)>250)add(bad,95,'營收數字異常，先查基期',`月營收年增 ${round(s.revYoY,1)}%`,'幅度大到不像正常成長，常見原因是去年基期太低、合併或處分；未查清前不能當優勢。');else if(s.revYoY>=15)add(good,90,'月營收成長強',`月營收年增 ${round(s.revYoY,1)}%`,'營收是獲利的源頭，年增雙位數代表訂單或售價真的在擴張，不是只靠題材。');
     else if(s.revYoY<=-10)add(bad,88,'月營收衰退',`月營收年增 ${round(s.revYoY,1)}%`,'營收縮水會直接壓縮獲利空間，股價要漲得靠市場願意給更高本益比，難度較高。');
@@ -158,7 +163,8 @@ function buildDetail(s,realtime){
     const l=s.labor;
     laborEvidence.push({label:'員工薪資/福利（公開揭露）',value:`員工福利平均 ${l.benefitAvgK??'未知'} 仟元/人、員工薪資平均 ${l.salaryAvgK??'未知'} 仟元/人、非主管全時員工薪資平均 ${l.nonManagerSalaryAvgK??'未知'} 仟元/人、中位數 ${l.nonManagerSalaryMedianK??'未知'} 仟元/人、管理職女性主管佔比 ${l.femaleManagerPct??'未知'}%`,source:l.source+'，報告年度 '+((l.reportYear&&/^\d{3}$/.test(l.reportYear))?(Number(l.reportYear)+1911):(l.reportYear||'未知')),date:l.date,interpretation:'薪資水準可看公司分潤程度，但薪資高不等於沒有責任制，薪資低也不等於有責任制。'});
   }
-  const workSystem={
+  const ruleClues=(s.govRules||[]).filter(v=>/工作規則|勞動|人事|員工|薪酬|職業安全|人權|道德/.test(v));
+  const workSystem={clues:[...ruleClues.map(v=>({label:'公開治理規程線索（非責任制證據）',value:v,source:(s.market==='上櫃'?'櫃買中心 OpenAPI mopsfin_t187ap32_O':'證交所 OpenAPI t187ap32_L'),date:s.govRulesDate||null,interpretation:'這只能證明公司有相關規程文件，不能證明有無責任制；責任制仍標未知。'})),...(p&&p.website?[{label:'查年報/工作規則入口',value:p.website,source:p.source,date:p.profileDate,interpretation:'到公司官網投資人專區查年報、永續報告書人力章節與工作規則；查不到責任制核備就維持未知。'}]:[])],
     responsibilitySystem:{status:'unknown',label:'責任制：未知（公開資料查不到）',evidence:'證交所/櫃買公開欄位（基本資料、董事會、委員會、人力發展薪資）沒有「責任制/勞基法第84條之1核備」欄位。',why:'責任制要看公司工作規則、勞動契約、職務是否經勞動部核定公告類別與地方主管機關核備；不能用產業、薪資、公司大小或印象推測。查證方式：公司年報/永續報告書人力章節、徵才頁工時說明、直接問公司人資。'},
     laborEvidence,
     unknowns:[...(s.labor?[]:['員工薪資/福利公開欄位未納入或未抓到，標未知。']),'加班費、工時、輪班、特休、離職率本頁公開欄位未納入，標未知。']};
@@ -189,7 +195,8 @@ function analyze(s,realtime=null){
 function publicStock(s){const{...x}=s;return x}
 function tickSize(price){return price<10?0.01:price<50?0.05:price<100?0.1:price<500?0.5:price<1000?1:5}
 function tickRound(price){if(price==null||!Number.isFinite(price))return null;const t=tickSize(price);return round(Math.round(price/t)*t,2)}
-function isAnomalous(s){return (s.yield!=null&&s.yield>20)||(s.revYoY!=null&&Math.abs(s.revYoY)>250)||(s.revCumYoY!=null&&Math.abs(s.revCumYoY)>250)||(s.pb!=null&&(s.pb<=0||s.pb>30))}
+function anomalyReasons(s){const r=[];if(s.close!=null&&s.close<=0)r.push('股價異常');if(s.high!=null&&s.low!=null&&s.high<s.low)r.push('高低價異常');if(s.yield!=null&&(s.yield<0||s.yield>20))r.push('殖利率異常 '+round(s.yield,2)+'%');if(s.revYoY!=null&&Math.abs(s.revYoY)>250)r.push('月營收年增異常 '+round(s.revYoY,1)+'%');if(s.revCumYoY!=null&&Math.abs(s.revCumYoY)>250)r.push('累計營收年增異常 '+round(s.revCumYoY,1)+'%');if(s.pb!=null&&(s.pb<=0||s.pb>30))r.push('股價淨值比異常 '+round(s.pb,2));if(s.pe!=null&&s.pe>200)r.push('本益比異常 '+round(s.pe,1));if(s.changePct!=null&&Math.abs(s.changePct)>10.5)r.push('漲跌幅異常 '+round(s.changePct,2)+'%（可能新上市/處置/資料口徑）');if(s.volume!=null&&s.volume<=0)r.push('成交量為0');return r}
+function isAnomalous(s){return anomalyReasons(s).length>0}
 function evidenceComplete(s){const sig=signals(s);const real=sig.strengths.filter(x=>!x.title.includes('證據不足'));return{ok:real.length>=2&&s.revYoY!=null&&s.revCumYoY!=null&&s.pe!=null&&s.pb!=null&&s.yield!=null&&s.volume!=null&&s.value!=null&&!!s.industry&&!!s.date,realStrengths:real.length}}
 function dailyPicks(pool){
   const cand=pool.filter(s=>s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=500000&&(s.value||0)>=10000000&&s.pe>0&&s.pe<=30&&s.revYoY!=null&&s.revYoY>-5&&s.revCumYoY!=null&&s.revCumYoY>-5&&!isAnomalous(s)&&evidenceComplete(s).ok&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
@@ -213,7 +220,7 @@ function dailyPicks(pool){
   return out;
 }
 function poolFor(data){return data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000)}
-function board(data,unlocked=false,owner=false){
+async function board(data,unlocked=false,owner=false){
   const pool=poolFor(data);
   const used=new Set();
   const pick=(fn,reason)=>pool.filter(s=>!used.has(s.code)).map(s=>[fn(s),s]).filter(([v])=>v!=null&&Number.isFinite(v)).sort((a,b)=>b[0]-a[0]).slice(0,3).map(([,s])=>{used.add(s.code);return{...publicStock(s),reason:reason(s)}});
@@ -226,7 +233,7 @@ function board(data,unlocked=false,owner=false){
   const daily=dailyPicks(pool);
   const shownDaily=daily.map(s=>({...s,locked:false,free:true}));
   const shownCats=cats;
-  return{unlocked:true,free:true,owner:!!owner,paywall:null,daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,dataDates:data.dataDates,universe:data.universe,fetchedAt:data.fetchedAt,warnings:data.warnings,
+  await misBatch([...shownDaily,...cats.flatMap(c=>c.items)]);const ms=marketStatus();return{unlocked:true,free:true,owner:!!owner,marketStatus:ms,dataDateLabel:'收盤資料日期 上市 '+(data.dataDates?.['上市']||'未知')+'／上櫃 '+(data.dataDates?.['上櫃']||'未知')+(ms.isOpen?'；盤中另顯示MIS約5秒延遲行情':'；目前'+ms.label+'，顯示最近交易日收盤')+'；抓取時間 '+taipeiDateStr(new Date(data.fetchedAt))+' '+taipeiTimeStr(new Date(data.fetchedAt))+'（台北）',paywall:null,daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,dataDates:data.dataDates,universe:data.universe,fetchedAt:data.fetchedAt,warnings:data.warnings,
     rule:'完全免費使用：註冊後每日3支、精選12與搜尋分析全部開放。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買；非投資建議、不保證獲利。'};
 }
 async function misStock(code){
@@ -234,15 +241,30 @@ async function misStock(code){
     try{const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(pre+code+'.tw')+'&json=1&delay=0',8000);
       const r=j.msgArray&&j.msgArray[0];if(r&&r.n){const s={code,name:r.n,market,date:r.d,open:num(r.o),high:num(r.h),low:num(r.l),close:num(r.z)||num(r.y),change:(num(r.z)&&num(r.y))?round(num(r.z)-num(r.y)):null,volume:num(r.v)?num(r.v)*1000:null};return enrich(s)}}catch(e){}
   }return null}
+const rtCache=new Map();
 async function realtime(s){
+  const hit=rtCache.get(s.code);if(hit&&Date.now()-hit.at<15000)return hit.v;
   try{
     const ex=(s.market==='上櫃'?'otc_':'tse_')+s.code+'.tw';
     const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(ex)+'&json=1&delay=0',8000);
     const r=j.msgArray&&j.msgArray[0];if(!r)return null;
-    const price=num(r.z)||num(r.y);
-    return{price,open:num(r.o),high:num(r.h),low:num(r.l),prevClose:num(r.y),volumeLots:num(r.v),time:r.t||null,date:r.d||null,
-      isRealtime:num(r.z)!=null,note:(num(r.z)!=null&&r.d===new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}).replace(/-/g,''))?'盤中即時行情（約5秒延遲）':'非今日盤中價，顯示最近交易日收盤參考（日期 '+(rocDate(r.d)||'未知')+'）'};
-  }catch(e){return{error:'即時行情抓取失敗：'+e.message,note:'顯示證交所／櫃買收盤統計'}}
+    const price=num(r.z),prev=num(r.y),today=taipeiDateStr().replace(/-/g,''),isToday=r.d===today;
+    const v={price:price??prev,lastPrice:price,open:num(r.o),high:num(r.h),low:num(r.l),prevClose:prev,volumeLots:num(r.v),time:r.t||null,date:rocDate(r.d),dateRaw:r.d||null,isToday,
+      changePct:(price&&prev)?round((price-prev)/prev*100):null,fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),delaySecondsApprox:5,
+      isRealtime:price!=null&&isToday,marketStatus:marketStatus(),
+      note:(price!=null&&isToday)?'盤中MIS公開行情（約5秒延遲，行情時間 '+(r.t||'未知')+'，抓取 '+taipeiTimeStr()+'；不是即時下單行情）':'非今日盤中價，顯示最近交易日收盤參考（資料日期 '+(rocDate(r.d)||'未知')+'；不是即時下單行情）'};
+    rtCache.set(s.code,{at:Date.now(),v});return v;
+  }catch(e){return{error:'MIS行情抓取失敗：'+e.message,note:'顯示證交所／櫃買收盤統計（資料日期 '+(rocDate(s.date)||'未知')+'），不是即時下單行情',fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),marketStatus:marketStatus()}}
+}
+async function misBatch(items){
+  const list=items.filter(Boolean);if(!list.length)return items;
+  try{const ex=list.map(s=>(s.market==='上櫃'?'otc_':'tse_')+s.code+'.tw').join('|');
+    const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(ex)+'&json=1&delay=0',8000);
+    const today=taipeiDateStr().replace(/-/g,'');
+    for(const r of (j.msgArray||[])){const s=list.find(x=>x.code===r.c);if(!s)continue;const price=num(r.z),prev=num(r.y);
+      s.intraday={price:price??prev,lastPrice:price,changePct:(price&&prev)?round((price-prev)/prev*100):null,time:r.t||null,date:rocDate(r.d),isToday:r.d===today,volumeLots:num(r.v),note:(price!=null&&r.d===today)?'盤中MIS約5秒延遲':'最近交易日收盤參考'};}
+  }catch(e){for(const s of list)s.intraday={error:'MIS抓取失敗',note:'顯示收盤統計'}}
+  return items;
 }
 function sendJSON(res,obj,status=200){const b=JSON.stringify(obj);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(b)}
 const MIME={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
@@ -303,14 +325,14 @@ const server=http.createServer(async(req,res)=>{
       const data=await loadData();
       if(!data.stocks.length)return sendJSON(res,{error:'公開資料暫時抓不到，請稍後再試',warnings:data.warnings},503);
       const freeCode=(dailyPicks(poolFor(data))[0]||{}).code||null;
-      if(u.pathname==='/api/board')return sendJSON(res,board(data,unlocked,isOwner(req,u)));
+      if(u.pathname==='/api/board')return sendJSON(res,await board(data,unlocked,isOwner(req,u)));
       if(u.pathname==='/api/search'){const q=(u.searchParams.get('q')||'').trim().toLowerCase();
         let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(s=>({...publicStock(s),locked:false}));
-        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...publicStock(m),locked:false}]}return sendJSON(res,{items,unlocked:true,free:true,paywall:null,warnings:data.warnings,dataDate:data.dataDate})}
+        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...publicStock(m),locked:false}]}return sendJSON(res,{items,unlocked:true,free:true,paywall:null,warnings:data.warnings,dataDate:data.dataDate,dataDates:data.dataDates,fetchedAt:data.fetchedAt,marketStatus:marketStatus()})}
       if(u.pathname==='/api/analyze'){const code=(u.searchParams.get('code')||'').trim();
         let s=data.byCode.get(code)||data.stocks.find(x=>x.name===code);if(!s&&/^[0-9A-Za-z]{4,6}$/.test(code))s=await misStock(code.toUpperCase());
         if(!s)return sendJSON(res,{error:'找不到這檔股票，請確認代號或名稱'},404);
-        return sendJSON(res,{analysis:analyze(s,await realtime(s)),unlocked:true,free:true,warnings:data.warnings,dataDate:data.dataDate,fetchedAt:data.fetchedAt})}
+        return sendJSON(res,{analysis:analyze(s,await realtime(s)),unlocked:true,free:true,warnings:data.warnings,dataDate:data.dataDate,dataDates:data.dataDates,fetchedAt:data.fetchedAt,marketStatus:marketStatus()})}
       return sendJSON(res,{error:'unknown api'},404);
     }
     let p=u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname);
