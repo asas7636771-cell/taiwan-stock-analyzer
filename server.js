@@ -21,6 +21,9 @@ const PUB=path.join(__dirname,'public');
 const num=v=>{if(v==null)return null;const n=parseFloat(String(v).replace(/,/g,'').replace('%',''));return Number.isFinite(n)?n:null};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const round=(v,d=2)=>v==null?null:Math.round(v*10**d)/10**d;
+const txt=v=>{const t=String(v??'').trim();return(!t||t==='－'||t==='-'||t==='—')?null:t};
+function rocDate(v){const t=String(v??'').trim();let m=t.match(/^(\d{3})(\d{2})(\d{2})$/);if(m)return `${Number(m[1])+1911}-${m[2]}-${m[3]}`;m=t.match(/^(\d{4})(\d{2})(\d{2})$/);if(m)return `${m[1]}-${m[2]}-${m[3]}`;m=t.match(/^(\d{3})(\d{2})$/);if(m)return `${Number(m[1])+1911}-${m[2]}`;return txt(t)}
+const pickField=(r,keys)=>{for(const k of keys){if(r[k]!=null&&txt(r[k])!=null)return r[k]}return null};
 async function fetchJSON(url,ms=14000){
   const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
   try{const r=await fetch(url,{signal:c.signal,headers:{'User-Agent':'Mozilla/5.0 TaiwanStockAnalyzer/1.0','Accept':'application/json'}});
@@ -41,9 +44,18 @@ async function loadData(force=false){
       ['上櫃行情','https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode||r.Code;if(!code)continue;const s=get(code,r.CompanyName||r.Name,'上櫃');Object.assign(s,{date:r.Date,open:num(r.Open),high:num(r.High),low:num(r.Low),close:num(r.Close),change:num(r.Change),volume:num(r.TradingShares||r.TradeVolume),value:num(r.TransactionAmount||r.TradeValue),transactions:num(r.TransactionNumber||r.Transaction)})}}],
       ['上櫃估值','https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode||r.Code;if(!code)continue;const s=get(code,r.CompanyName||r.Name,'上櫃');Object.assign(s,{pe:num(r.PriceEarningRatio||r.PEratio),yield:num(r.YieldRatio||r.DividendYield),pb:num(r.PriceBookRatio||r.PBratio)})}}],
       ['上櫃月營收','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O',rows=>{for(const r of rows){const code=r['公司代號']||r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r['公司名稱']||r.CompanyName,'上櫃');Object.assign(s,{industry:r['產業別'],revMonth:r['資料年月'],revYoY:num(r['營業收入-去年同月增減(%)']),revMoM:num(r['營業收入-上月比較增減(%)']),revCumYoY:num(r['累計營業收入-前期比較增減(%)'])})}}],
+      ['上市基本資料','https://openapi.twse.com.tw/v1/opendata/t187ap03_L',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司簡稱'],'上市');s.profile={fullName:txt(r['公司名稱']),chairman:txt(r['董事長']),generalManager:txt(r['總經理']),spokesman:txt(r['發言人']),spokesmanTitle:txt(r['發言人職稱']),founded:rocDate(r['成立日期']),listedDate:rocDate(r['上市日期']),capital:num(r['實收資本額']),accountingFirm:txt(r['簽證會計師事務所']),website:txt(r['網址']),profileDate:rocDate(r['出表日期']),source:'證交所 OpenAPI t187ap03_L 上市公司基本資料'}}}] ,
+      ['上市董事長兼任','https://openapi.twse.com.tw/v1/opendata/t187ap33_L',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上市');s.chairDualRole=txt(r['董事長是否兼任總經理']);s.chairDualDate=rocDate(r['出表日期'])}}],
+      ['上市董事會ESG','https://openapi.twse.com.tw/v1/opendata/t187ap46_L_6',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上市');s.board={reportYear:txt(r['報告年度']),seats:num(r['董事席次(含獨立董事)(席)']),independentSeats:num(r['獨立董事席次(席)']),femaleSeats:num(r['女性董事席次及比率-席']),femalePct:num(r['女性董事席次及比率-比率']),attendancePct:num(r['董事出席董事會出席率']),trainingPct:num(r['董監事進修時數符合進修要點比率']),date:rocDate(r['出表日期']),source:'證交所 OpenAPI t187ap46_L_6 ESG-董事會'}}}] ,
+      ['上市功能性委員會','https://openapi.twse.com.tw/v1/opendata/t187ap46_L_9',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上市');s.committees={reportYear:txt(r['報告年度']),compSeats:num(r['薪酬委員會席次']),compIndependentSeats:num(r['薪酬委員會獨立董事席次']),compAttendancePct:num(r['薪酬委員會出席率']),auditSeats:num(r['審計委員會席次']),auditAttendancePct:num(r['審計委員會出席率']),date:rocDate(r['出表日期']),source:'證交所 OpenAPI t187ap46_L_9 ESG-功能性委員會'}}}] ,
+      ['上市人力發展','https://openapi.twse.com.tw/v1/opendata/t187ap46_L_5',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上市');s.labor={reportYear:txt(r['報告年度']),benefitAvgK:num(r['員工福利平均數(仟元/人)']),salaryAvgK:num(pickField(r,['員工薪資平均數(仟元/人) ','員工薪資平均數(仟元/人)'])),nonManagerSalaryAvgK:num(pickField(r,['非擔任主管職務之全時員工薪資平均數(仟元/人) ','非擔任主管職務之全時員工薪資平均數(仟元/人)'])),nonManagerSalaryMedianK:num(pickField(r,['非擔任主管之全時員工薪資中位數(仟元/人) ','非擔任主管之全時員工薪資中位數(仟元/人)'])),femaleManagerPct:num(r['管理職女性主管佔比']),date:rocDate(r['出表日期']),source:'證交所 OpenAPI t187ap46_L_5 ESG-人力發展'}}}] ,
+      ['上市治理規程','https://openapi.twse.com.tw/v1/opendata/t187ap32_L',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上市');s.govRules=s.govRules||[];const v=txt(r['公司治理之相關規程規則']);if(v&&!s.govRules.includes(v))s.govRules.push(v);s.govRulesDate=rocDate(r['出表日期'])}}],
+      ['上櫃基本資料','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r.CompanyAbbreviation,'上櫃');s.profile={fullName:txt(r.CompanyName),chairman:txt(r.Chairman),generalManager:txt(r.GeneralManager),spokesman:txt(r.Spokesman),spokesmanTitle:txt(r.TitleOfSpokesman),founded:rocDate(r.DateOfIncorporation),listedDate:rocDate(r.DateOfListing),capital:num(r['Paidin.Capital.NTDollars']),accountingFirm:txt(r.AccountingFirm),website:txt(r.WebAddress),profileDate:rocDate(r.Date),source:'櫃買中心 OpenAPI mopsfin_t187ap03_O 上櫃公司基本資料'}}}] ,
+      ['上櫃董事長兼任','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap33_O',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r.CompanyName,'上櫃');s.chairDualRole=txt(r['董事長是否兼任總經理']);s.chairDualDate=rocDate(r.Date)}}],
+      ['上櫃治理規程','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap32_O',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r.CompanyName,'上櫃');s.govRules=s.govRules||[];const v=txt(r['公司治理之相關規程規則']);if(v&&!s.govRules.includes(v))s.govRules.push(v);s.govRulesDate=rocDate(r.Date)}}],
     ];
     await Promise.all(jobs.map(async([label,url,apply])=>{
-      try{const rows=await fetchJSON(url,url.includes('tpex.org')?15000:20000);if(!Array.isArray(rows)||!rows.length)throw new Error('空資料');apply(rows)}
+      try{const rows=await fetchJSON(url,30000);if(!Array.isArray(rows)||!rows.length)throw new Error('空資料');apply(rows)}
       catch(e){warnings.push(label+'抓取失敗（'+e.message+'），該部分不列入判讀')}
     }));
     const list=[...stocks.values()].filter(s=>s.code&&s.name&&s.close!=null);
@@ -82,7 +94,7 @@ function score(s){
 function signals(s){
   const good=[],bad=[];
   const add=(arr,w,title,evidence,why)=>arr.push({w,title,evidence,why});
-  if(s.revYoY!=null){if(s.revYoY>=15)add(good,90,'月營收成長強',`月營收年增 ${round(s.revYoY,1)}%`,'營收是獲利的源頭，年增雙位數代表訂單或售價真的在擴張，不是只靠題材。');
+  if(s.revYoY!=null){if(Math.abs(s.revYoY)>250)add(bad,95,'營收數字異常，先查基期',`月營收年增 ${round(s.revYoY,1)}%`,'幅度大到不像正常成長，常見原因是去年基期太低、合併或處分；未查清前不能當優勢。');else if(s.revYoY>=15)add(good,90,'月營收成長強',`月營收年增 ${round(s.revYoY,1)}%`,'營收是獲利的源頭，年增雙位數代表訂單或售價真的在擴張，不是只靠題材。');
     else if(s.revYoY<=-10)add(bad,88,'月營收衰退',`月營收年增 ${round(s.revYoY,1)}%`,'營收縮水會直接壓縮獲利空間，股價要漲得靠市場願意給更高本益比，難度較高。');
     else add(s.revYoY>=0?good:bad,45,s.revYoY>=0?'營收溫和成長':'營收小幅衰退',`月營收年增 ${round(s.revYoY,1)}%`,s.revYoY>=0?'成長不爆發但方向正確，適合看累計營收是否跟上。':'衰退幅度不大，但要確認是淡季還是訂單流失。');}
   if(s.revCumYoY!=null){if(s.revCumYoY>=10)add(good,80,'累計營收趨勢向上',`累計營收年增 ${round(s.revCumYoY,1)}%`,'累計數字比單月更能排除一次性因素，代表今年整體動能比去年好。');
@@ -90,22 +102,22 @@ function signals(s){
   if(s.pe!=null){if(s.pe>0&&s.pe<=12)add(good,78,'本益比便宜',`本益比 ${round(s.pe,1)} 倍`,'用較低價格買到每一元獲利，容錯空間大；但要確認獲利不是景氣高峰的一次性數字。');
     else if(s.pe>=35)add(bad,82,'本益比偏貴',`本益比 ${round(s.pe,1)} 倍`,'市場已先付了未來成長的錢，財報只要不如預期，修正幅度通常不小。');
     else if(s.pe<=0)add(bad,90,'目前沒有獲利支撐',`本益比 ${round(s.pe,1)}`,'本益比為負或無意義代表近期虧損，股價靠轉機想像，風險明顯較高。');}
-  if(s.yield!=null){if(s.yield>=5)add(good,74,'殖利率大方',`殖利率 ${round(s.yield,2)}%`,'配息能提供下檔緩衝，股價不漲也有現金回報；仍要看配息是否來自穩定獲利。');
+  if(s.yield!=null){if(s.yield>20)add(bad,95,'殖利率異常，先查配息來源',`殖利率 ${round(s.yield,2)}%`,'殖利率異常高常是股價大跌、特別股利或資料口徑問題，不能直接當配息優勢。');else if(s.yield>=5)add(good,74,'殖利率大方',`殖利率 ${round(s.yield,2)}%`,'配息能提供下檔緩衝，股價不漲也有現金回報；仍要看配息是否來自穩定獲利。');
     else if(s.yield<1.5)add(bad,48,'配息回報低',`殖利率 ${round(s.yield,2)}%`,'持有回報幾乎全靠股價上漲，等待期間沒有現金流補償。');}
   if(s.pb!=null){if(s.pb<=1)add(good,62,'股價淨值比低',`股價淨值比 ${round(s.pb,2)} 倍`,'股價接近或低於帳面淨值，資產面有支撐；但低 PB 也可能反映市場不看好資產報酬率。');
     else if(s.pb>=4)add(bad,60,'股價淨值比高',`股價淨值比 ${round(s.pb,2)} 倍`,'股價遠高於淨值，買的是未來成長預期，預期落空時評價下修空間大。');}
   if(s.changePct!=null){if(s.changePct>=2)add(good,58,'今日趨勢強',`今日漲 ${round(s.changePct,2)}%，收盤位置 ${s.closePos??'—'}%`,'漲幅與收盤靠近日高，代表買盤願意追價，短線動能站在多方。');
     else if(s.changePct<=-2)add(bad,62,'今日趨勢弱',`今日跌 ${round(Math.abs(s.changePct),2)}%，收盤位置 ${s.closePos??'—'}%`,'跌幅明顯且收盤偏弱，代表賣壓還沒消化完，短線不宜急著接。');}
-  if(s.volume!=null){if(s.volume>=5000000)add(good,52,'成交熱絡、流動性好',`成交量 ${(s.volume/1000).toLocaleString('zh-TW')} 張`,'量大代表進出容易、價差小，也表示市場關注度高。');
-    else if(s.volume<200000)add(bad,58,'成交量偏低',`成交量 ${(s.volume/1000).toLocaleString('zh-TW')} 張`,'量小容易被少量買賣拉動價格，進出成本與滑價風險較高。');}
+  if(s.volume!=null){if(s.volume>=5000000)add(good,52,'成交熱絡、流動性好',`成交量 ${Math.round(s.volume/1000).toLocaleString('zh-TW')} 張`,'量大代表進出容易、價差小，也表示市場關注度高。');
+    else if(s.volume<200000)add(bad,58,'成交量偏低',`成交量 ${Math.round(s.volume/1000).toLocaleString('zh-TW')} 張`,'量小容易被少量買賣拉動價格，進出成本與滑價風險較高。');}
   if(s.rangePct!=null&&s.rangePct>=6)add(bad,66,'單日波動大',`今日高低震幅 ${round(s.rangePct,2)}%`,'震幅大代表多空分歧與停損容易被觸發，部位要比平常更保守。');
   if(s.close>=10&&s.close<=300)add(good,40,'一張買得起',`股價 ${s.close} 元，一張約 ${(s.lotCost/10000).toFixed(1)} 萬元`,'不用天價股的資金壓力就能建立部位，分批進場與控管風險都比較容易。');
   if(s.close>300)add(bad,55,'股價偏高、資金門檻高',`股價 ${s.close} 元，一張約 ${(s.lotCost/10000).toFixed(1)} 萬元`,'一張金額大，部位調整不靈活，漲跌一跳的金額感受也更強。');
   if(s.isETF)add(good,46,'ETF 分散持股',`${s.code} 為 ETF`,'一檔分散多家公司，單一公司出事的衝擊被攤薄；但仍會跟著整體市場漲跌。');
   const fill=(arr,kind)=>{const pool=kind==='good'?[
-    ['資料可追蹤','公開資料齊全程度中等','能用營收、估值與量能交叉驗證，不必只聽消息面。'],
-    ['價格位置可控','股價 '+s.close+' 元','可用關鍵價位規劃分批與停損，不必一次全押。'],
-    ['市場關注可觀察','成交量 '+(s.volume?Math.round(s.volume/1000).toLocaleString('zh-TW')+' 張':'—'),'量能變化能提前反映資金態度，適合每日追蹤。']]:[
+    ['優勢證據不足（不亂湊）','公開欄位未達優勢門檻','這不是優勢，只是誠實標示：目前證據不夠，不能硬湊第三個優勢。'],
+    ['優勢證據不足（不亂湊）','價格本身不是優勢證據','股價高低不等於便宜或會漲，需估值與營收證據配合。'],
+    ['優勢證據不足（不亂湊）','量能未達優勢門檻','成交量只能說明進出容易程度，不能證明公司體質好。']]:[
     ['仍需財報驗證','目前以公開行情與月營收為主','毛利率、負債與現金流未納入，結論不能只看這頁就下單。'],
     ['大盤風險無法消除','台股整體波動會連動個股','再好的公司遇到系統性下跌也會跌，部位控管比選股更重要。'],
     ['單日訊號會翻轉','今日漲跌 '+ (s.changePct??'—') +'%','短線動能一天就能反轉，要看連續幾天量價是否一致。']];
@@ -113,10 +125,60 @@ function signals(s){
   good.sort((a,b)=>b.w-a.w);bad.sort((a,b)=>b.w-a.w);fill(good,'good');fill(bad,'bad');
   return{strengths:good.slice(0,3).map(({w,...x})=>x),weaknesses:bad.slice(0,3).map(({w,...x})=>x)};
 }
+
+function buildDetail(s,realtime){
+  const isETF=!!s.isETF;
+  const quote={date:rocDate(s.date),dateRaw:s.date||null,open:s.open??null,high:s.high??null,low:s.low??null,close:s.close??null,prevClose:s.prevClose??null,change:s.change??null,changePct:s.changePct??null,volumeShares:s.volume??null,volumeLots:s.volume!=null?Math.round(s.volume/1000):null,value:s.value??null,transactions:s.transactions??null,rangePct:s.rangePct??null,closePos:s.closePos??null,lotCost:s.lotCost??null,
+    realtime:realtime||null,source:(s.market==='上櫃'?'櫃買中心 OpenAPI 上櫃日行情':'證交所 OpenAPI STOCK_DAY_ALL 上市日行情')+'；盤中另顯示 MIS 行情（若有）',
+    note:'行情日期是資料日期，不是今天就不要當今天；收盤統計與盤中即時價分開看。'};
+  const p=s.profile||null;
+  const govEvidence=[],govUnknown=[];
+  if(isETF){govUnknown.push('ETF 不是單一公司，公司制度/董事會欄位不適用；應看基金經理公司、追蹤指數與費用率，本頁公開欄位未納入，標未知。')}
+  if(p){
+    govEvidence.push({label:'公司基本資料',value:`${p.fullName||s.name}｜董事長 ${p.chairman||'未知'}｜總經理 ${p.generalManager||'未知'}｜成立 ${p.founded||'未知'}｜${s.market==='上櫃'?'上櫃':'上市'} ${p.listedDate||'未知'}`,source:p.source,date:p.profileDate,interpretation:'這是身分與負責人資料，只能確認誰負責，不能直接證明制度好不好。'});
+    if(p.accountingFirm)govEvidence.push({label:'簽證會計師事務所',value:p.accountingFirm,source:p.source,date:p.profileDate,interpretation:'財報由外部會計師簽證是基本把關，但不保證財報沒有風險。'});
+  }else govUnknown.push('公司基本資料（董事長/總經理/成立上市日期）公開欄位未抓到，標未知。');
+  if(s.chairDualRole)govEvidence.push({label:'董事長是否兼任總經理',value:s.chairDualRole,source:(s.market==='上櫃'?'櫃買中心 OpenAPI mopsfin_t187ap33_O':'證交所 OpenAPI t187ap33_L'),date:s.chairDualDate||null,interpretation:s.chairDualRole.includes('未')?'依公開欄位為未兼任，監督與執行分工較清楚（仍要看實際權力結構）。':'董事長兼任總經理，決策集中、監督制衡較弱，是治理扣分訊號。'});
+  else if(!isETF)govUnknown.push('董事長是否兼任總經理公開欄位未抓到，標未知。');
+  if(s.board){
+    const b=s.board,indPct=(b.seats&&b.independentSeats!=null)?round(b.independentSeats/b.seats*100,1):null;
+    govEvidence.push({label:'董事會組成',value:`董事 ${b.seats??'未知'} 席、獨立董事 ${b.independentSeats??'未知'} 席${indPct!=null?'（'+indPct+'%）':''}、女性董事 ${b.femaleSeats??'未知'} 席（${b.femalePct??'未知'}%）、出席率 ${b.attendancePct??'未知'}%、進修符合比率 ${b.trainingPct??'未知'}%`,source:b.source+'，報告年度 '+((b.reportYear&&/^\d{3}$/.test(b.reportYear))?(Number(b.reportYear)+1911):(b.reportYear||'未知')),date:b.date,interpretation:indPct!=null&&indPct>=50?'獨立董事過半，形式上監督力量較強；仍不能保證實際獨立性。':indPct!=null?'獨立董事未過半，監督力量要再看審計委員會與大股東結構。':'席次資料不完整，不能判定。'});
+  }else if(!isETF)govUnknown.push('董事會席次/獨立董事/出席率：'+(s.market==='上櫃'?'櫃買公開欄位本頁未納入':'公開欄位未抓到')+'，標未知，不推測。');
+  if(s.committees){
+    const c=s.committees;
+    govEvidence.push({label:'功能性委員會',value:`審計委員會 ${c.auditSeats??'未知'} 席、出席率 ${c.auditAttendancePct??'未知'}%；薪酬委員會 ${c.compSeats??'未知'} 席（獨立董事 ${c.compIndependentSeats??'未知'} 席）、出席率 ${c.compAttendancePct??'未知'}%`,source:c.source,date:c.date,interpretation:(c.auditSeats>0&&c.compSeats>0)?'有審計與薪酬委員會，財報與高階薪酬有專責監督機制。':'委員會資料不完整，不能判定監督是否足夠。'});
+  }else if(!isETF)govUnknown.push('審計/薪酬委員會席次與出席率公開欄位未納入或未抓到，標未知。');
+  if(s.govRules&&s.govRules.length)govEvidence.push({label:'已揭露治理規程',value:s.govRules.join('、'),source:(s.market==='上櫃'?'櫃買中心 OpenAPI mopsfin_t187ap32_O':'證交所 OpenAPI t187ap32_L'),date:s.govRulesDate||null,interpretation:'有規程代表制度文件存在；有沒有真的落實，公開欄位看不出來，不能只因有規程就說制度好。'});
+  else if(!isETF)govUnknown.push('治理規程清單公開欄位未抓到，標未知。');
+  govUnknown.push('公司治理評鑑名次/分數、內部控制缺失、裁罰紀錄本頁未納入，不能宣稱制度排名好或壞。');
+  const govScore=(s.board&&s.committees&&s.chairDualRole)?'證據較完整':(govEvidence.length>=2?'部分證據':'資料不足');
+  const governance={verdict:govScore+'：只能依下列公開證據判讀，不能一句話斷定制度好不好',evidence:govEvidence,unknowns:govUnknown};
+  const laborEvidence=[];
+  if(s.labor){
+    const l=s.labor;
+    laborEvidence.push({label:'員工薪資/福利（公開揭露）',value:`員工福利平均 ${l.benefitAvgK??'未知'} 仟元/人、員工薪資平均 ${l.salaryAvgK??'未知'} 仟元/人、非主管全時員工薪資平均 ${l.nonManagerSalaryAvgK??'未知'} 仟元/人、中位數 ${l.nonManagerSalaryMedianK??'未知'} 仟元/人、管理職女性主管佔比 ${l.femaleManagerPct??'未知'}%`,source:l.source+'，報告年度 '+((l.reportYear&&/^\d{3}$/.test(l.reportYear))?(Number(l.reportYear)+1911):(l.reportYear||'未知')),date:l.date,interpretation:'薪資水準可看公司分潤程度，但薪資高不等於沒有責任制，薪資低也不等於有責任制。'});
+  }
+  const workSystem={
+    responsibilitySystem:{status:'unknown',label:'責任制：未知（公開資料查不到）',evidence:'證交所/櫃買公開欄位（基本資料、董事會、委員會、人力發展薪資）沒有「責任制/勞基法第84條之1核備」欄位。',why:'責任制要看公司工作規則、勞動契約、職務是否經勞動部核定公告類別與地方主管機關核備；不能用產業、薪資、公司大小或印象推測。查證方式：公司年報/永續報告書人力章節、徵才頁工時說明、直接問公司人資。'},
+    laborEvidence,
+    unknowns:[...(s.labor?[]:['員工薪資/福利公開欄位未納入或未抓到，標未知。']),'加班費、工時、輪班、特休、離職率本頁公開欄位未納入，標未知。']};
+  const risks=[];
+  if(s.pe!=null&&s.pe>=35)risks.push({title:'估值過熱風險',evidence:`本益比 ${round(s.pe,1)} 倍`,why:'財報不如預期時修正幅度大。'});
+  if(s.pe!=null&&s.pe<=0)risks.push({title:'虧損風險',evidence:`本益比 ${round(s.pe,1)}`,why:'近期獲利為負，股價靠轉機想像。'});
+  if(s.revYoY!=null&&s.revYoY<=-10)risks.push({title:'營收衰退風險',evidence:`月營收年增 ${round(s.revYoY,1)}%`,why:'獲利空間被壓縮。'});
+  if(s.rangePct!=null&&s.rangePct>=6)risks.push({title:'波動風險',evidence:`單日震幅 ${round(s.rangePct,2)}%`,why:'停損易被觸發，部位要保守。'});
+  if(s.volume!=null&&s.volume<200000)risks.push({title:'流動性風險',evidence:`成交量 ${Math.round(s.volume/1000).toLocaleString('zh-TW')} 張`,why:'進出滑價與被少量買賣拉動價格的風險高。'});
+  if(s.chairDualRole&&!s.chairDualRole.includes('未'))risks.push({title:'治理集中風險',evidence:'董事長兼任總經理（公開欄位）',why:'監督制衡較弱。'});
+  risks.push({title:'資料完整度風險',evidence:'毛利率、負債、現金流、治理評鑑、責任制未納入或未知',why:'只看這頁不能下單；未知就是未知，不要當沒問題。'});
+  risks.push({title:'大盤與產業風險',evidence:'台股整體與產業景氣會連動個股',why:'好公司遇到系統性下跌也會跌。'});
+  return{quote,company:p,governance,workSystem,risks,
+    dataCompleteness:{quote:!!s.date,valuation:s.pe!=null||s.pb!=null||s.yield!=null,revenue:s.revYoY!=null,profile:!!p,board:!!s.board,committees:!!s.committees,labor:!!s.labor,responsibilitySystem:false}};
+}
+
 function analyze(s,realtime=null){
   const d=score(s),sig=signals(s);
   const verdict=d.total>=70?'體質偏強，值得深入研究':d.total>=55?'中性偏好，等更好價格或更多證據':d.total>=40?'中性偏弱，先觀察不急':'風險偏高，先避開或只小部位研究';
-  return{...publicStock(s),realtime,scores:d,verdict,...sig,
+  return{...publicStock(s),realtime,scores:d,verdict,...sig,detail:buildDetail(s,realtime),
     keyLevels:{support:s.low,resistance:s.high,prevClose:s.prevClose,limitUp:s.prevClose?round(s.prevClose*1.1):null,limitDown:s.prevClose?round(s.prevClose*0.9):null,
       note:'支撐看今日低點、壓力看今日高點；跌破低點且量放大代表短線轉弱，突破高點且量跟上才算有效轉強。'},
     valuationNote:s.pe==null?'估值資料不足，不能只用價格高低判斷便宜。':s.pe<=12?'估值在便宜區，重點是確認獲利能否維持。':s.pe>=35?'估值已反映高度成長預期，重點是財報能否超越預期。':'估值在中間區，股價方向主要由營收與獲利變化決定。',
@@ -175,7 +237,7 @@ async function realtime(s){
     const r=j.msgArray&&j.msgArray[0];if(!r)return null;
     const price=num(r.z)||num(r.y);
     return{price,open:num(r.o),high:num(r.h),low:num(r.l),prevClose:num(r.y),volumeLots:num(r.v),time:r.t||null,date:r.d||null,
-      isRealtime:num(r.z)!=null,note:num(r.z)!=null?'盤中即時行情（約5秒延遲）':'目前無盤中成交價，顯示最近收盤參考'};
+      isRealtime:num(r.z)!=null,note:(num(r.z)!=null&&r.d===new Date().toLocaleDateString('sv-SE',{timeZone:'Asia/Taipei'}).replace(/-/g,''))?'盤中即時行情（約5秒延遲）':'非今日盤中價，顯示最近交易日收盤參考（日期 '+(rocDate(r.d)||'未知')+'）'};
   }catch(e){return{error:'即時行情抓取失敗：'+e.message,note:'顯示證交所／櫃買收盤統計'}}
 }
 function sendJSON(res,obj,status=200){const b=JSON.stringify(obj);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(b)}
