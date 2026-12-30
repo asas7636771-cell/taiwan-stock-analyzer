@@ -1,6 +1,20 @@
 'use strict';
 const http=require('http'),fs=require('fs'),path=require('path');
 const PORT=process.env.PORT||3000;
+const POLAR_CHECKOUT_URL=(process.env.POLAR_CHECKOUT_URL||'').trim()||null;
+const UNLOCK_CODE=(process.env.UNLOCK_CODE||'').trim()||null;
+const PRICE='US$11/月';
+function isUnlocked(req,u){
+  const code=req.headers['x-unlock-code'];
+  if(UNLOCK_CODE&&code&&String(code).trim()===UNLOCK_CODE)return true;
+  return u.searchParams.get('unlocked')==='1';
+}
+function paywall(){return{locked:true,price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,
+  message:POLAR_CHECKOUT_URL?'訂閱 '+PRICE+' 解鎖全部每日推薦、精選12與搜尋深度分析。':'付費訂閱即將開放，尚未設定付款連結，現在不能付款。已付費用戶可輸入解鎖碼。',
+  disclaimer:'公開資料整理，不是買賣建議、不保證獲利。'}}
+function maskPick(s,rank){return{locked:true,rank:rank||null,code:'🔒',name:'付費解鎖',market:s.market||null,industry:s.industry||null,
+  close:null,changePct:null,lotCost:null,score:null,composite:null,reason:'訂閱 '+PRICE+' 後顯示股票名稱、價格與完整理由。',
+  whyProfit:null,watchPrice:null,stopLoss:null,risk:null,noBuy:null}}
 const PUB=path.join(__dirname,'public');
 const num=v=>{if(v==null)return null;const n=parseFloat(String(v).replace(/,/g,'').replace('%',''));return Number.isFinite(n)?n:null};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -130,8 +144,9 @@ function dailyPicks(pool){
   for(const s of ranked){if(out.length>=3)break;if(!out.some(x=>x.code===s.code))out.push(s)}
   return out;
 }
-function board(data){
-  const pool=data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000);
+function poolFor(data){return data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000)}
+function board(data,unlocked=false){
+  const pool=poolFor(data);
   const used=new Set();
   const pick=(fn,reason)=>pool.filter(s=>!used.has(s.code)).map(s=>[fn(s),s]).filter(([v])=>v!=null&&Number.isFinite(v)).sort((a,b)=>b[0]-a[0]).slice(0,3).map(([,s])=>{used.add(s.code);return{...publicStock(s),reason:reason(s)}});
   const cats=[
@@ -140,8 +155,11 @@ function board(data){
     {key:'cheap',title:'價格便宜',desc:'本益比與股價淨值比低，先看容錯空間',items:pick(s=>(s.pe>0&&s.pe<18&&s.pb!=null)?(18-s.pe)*2+(2-s.pb)*8+(s.yield||0):null,s=>`本益比 ${round(s.pe,1)} 倍、股價淨值比 ${round(s.pb,2)} 倍，評價不高，錯了也比較有緩衝。`)},
     {key:'trend',title:'趨勢最強',desc:'今日漲幅、收盤位置與成交量一起看',items:pick(s=>(s.changePct!=null&&s.changePct>0)?s.changePct*10+(s.closePos||0)*0.3+Math.log10(s.volume||1)*5:null,s=>`今日漲 ${round(s.changePct,2)}%、收盤位置 ${s.closePos??'—'}%，買盤態度積極；追高前先看壓力位。`)},
   ];
-  return{daily3:dailyPicks(pool),categories:cats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
-    rule:'只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買。'};
+  const daily=dailyPicks(pool);
+  const shownDaily=unlocked?daily:daily.map((s,i)=>i===0?{...s,locked:false,free:true}:maskPick(s,i+1));
+  const shownCats=unlocked?cats:cats.map(c=>({...c,items:c.items.map((s,i)=>maskPick(s,i+1))}));
+  return{unlocked,paywall:unlocked?null:paywall(),daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
+    rule:'免費看每日推薦第1支完整分析；訂閱 '+PRICE+' 解鎖其餘每日2支、精選12與搜尋深度分析。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買、不保證獲利。'};
 }
 async function misStock(code){
   for(const [pre,market] of [['tse_','上市'],['otc_','上櫃']]){
@@ -164,17 +182,29 @@ const server=http.createServer(async(req,res)=>{
   try{
     const u=new URL(req.url,'http://x');
     if(u.pathname==='/api/health'){return sendJSON(res,{ok:true,service:'taiwan-stock-analyzer',time:new Date().toISOString(),cached:!!cache,stocks:cache?cache.stocks.length:0})}
+    if(u.pathname==='/api/config'){return sendJSON(res,{price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,unlockCodeReady:!!UNLOCK_CODE})}
+    if(u.pathname==='/api/unlock'){
+      if(req.method!=='POST')return sendJSON(res,{error:'method not allowed'},405);
+      if(!UNLOCK_CODE)return sendJSON(res,{ok:false,error:'解鎖碼尚未設定，請聯絡站主'},503);
+      let body='';for await(const chunk of req){body+=chunk;if(body.length>4096)break}
+      let code='';try{code=String(JSON.parse(body||'{}').code||'').trim()}catch(e){}
+      if(code&&code===UNLOCK_CODE)return sendJSON(res,{ok:true,unlocked:true,message:'解鎖成功'});
+      return sendJSON(res,{ok:false,error:'解鎖碼不正確'},401);
+    }
     if(u.pathname.startsWith('/api/')){
+      const unlocked=isUnlocked(req,u);
       const data=await loadData();
       if(!data.stocks.length)return sendJSON(res,{error:'公開資料暫時抓不到，請稍後再試',warnings:data.warnings},503);
-      if(u.pathname==='/api/board')return sendJSON(res,board(data));
+      const freeCode=(dailyPicks(poolFor(data))[0]||{}).code||null;
+      if(u.pathname==='/api/board')return sendJSON(res,board(data,unlocked));
       if(u.pathname==='/api/search'){const q=(u.searchParams.get('q')||'').trim().toLowerCase();
-        let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(publicStock);
-        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[publicStock(m)]}return sendJSON(res,{items,warnings:data.warnings,dataDate:data.dataDate})}
+        let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(s=>({...publicStock(s),locked:!unlocked&&s.code!==freeCode}));
+        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...publicStock(m),locked:!unlocked&&m.code!==freeCode}]}return sendJSON(res,{items,unlocked,paywall:unlocked?null:paywall(),warnings:data.warnings,dataDate:data.dataDate})}
       if(u.pathname==='/api/analyze'){const code=(u.searchParams.get('code')||'').trim();
         let s=data.byCode.get(code)||data.stocks.find(x=>x.name===code);if(!s&&/^[0-9A-Za-z]{4,6}$/.test(code))s=await misStock(code.toUpperCase());
         if(!s)return sendJSON(res,{error:'找不到這檔股票，請確認代號或名稱'},404);
-        return sendJSON(res,{analysis:analyze(s,await realtime(s)),warnings:data.warnings,dataDate:data.dataDate,fetchedAt:data.fetchedAt})}
+        if(!unlocked&&s.code!==freeCode)return sendJSON(res,{error:'深度分析為付費內容',...paywall()},402);
+        return sendJSON(res,{analysis:analyze(s,await realtime(s)),unlocked,free:!unlocked,warnings:data.warnings,dataDate:data.dataDate,fetchedAt:data.fetchedAt})}
       return sendJSON(res,{error:'unknown api'},404);
     }
     let p=u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname);

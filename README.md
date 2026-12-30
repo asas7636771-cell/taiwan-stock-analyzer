@@ -12,7 +12,12 @@ npm start
 - New Web Service，連 GitHub repo 或上傳此資料夾
 - Build Command：留空（無外部套件）
 - Start Command：`npm start`
-- 環境變數：不需金鑰；PORT 由 Render 自動給
+- PORT 由 Render 自動給
+- `POLAR_CHECKOUT_URL`：Polar 月費 US$11 訂閱結帳連結；未設定時訂閱按鈕顯示「即將開放」，不假裝可付款。付款成功請讓 Polar 回站網址帶 `?paid=1`（例如 `https://你的網址/?paid=1`），前端會存 localStorage 解鎖。
+- `UNLOCK_CODE`：已付費用戶解鎖碼（站主自訂、勿公開）；使用者在首頁輸入後由 `POST /api/unlock` 驗證。未設定時解鎖碼功能回 503。
+
+## 付費牆
+免費看每日推薦第 1 支完整分析；其餘每日 2 支、精選 12、搜尋深度分析鎖住（API 回遮罩／402）。訂閱 US$11/月解鎖全部。不是買賣建議、不保證獲利。
 
 ## 資料來源
 證交所 TWSE OpenAPI、櫃買中心 TPEx OpenAPI、證交所 MIS 即時行情（盤中約 5 秒延遲）。
