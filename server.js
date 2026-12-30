@@ -1,0 +1,167 @@
+'use strict';
+const http=require('http'),fs=require('fs'),path=require('path');
+const PORT=process.env.PORT||3000;
+const PUB=path.join(__dirname,'public');
+const num=v=>{if(v==null)return null;const n=parseFloat(String(v).replace(/,/g,'').replace('%',''));return Number.isFinite(n)?n:null};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const round=(v,d=2)=>v==null?null:Math.round(v*10**d)/10**d;
+async function fetchJSON(url,ms=14000){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{signal:c.signal,headers:{'User-Agent':'Mozilla/5.0 TaiwanStockAnalyzer/1.0','Accept':'application/json'}});
+    if(!r.ok)throw new Error('HTTP '+r.status);return await r.json();}
+  finally{clearTimeout(t)}
+}
+let cache=null,cacheAt=0,inflight=null;
+async function loadData(force=false){
+  if(!force&&cache&&Date.now()-cacheAt<10*60*1000)return cache;
+  if(inflight)return inflight;
+  inflight=(async()=>{
+    const warnings=[],stocks=new Map();
+    const get=(code,name,market)=>{let s=stocks.get(code);if(!s){s={code,name,market};stocks.set(code,s)}if(name)s.name=name;return s};
+    const jobs=[
+      ['上市行情','https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL',rows=>{for(const r of rows){const s=get(r.Code,r.Name,'上市');Object.assign(s,{date:r.Date,open:num(r.OpeningPrice),high:num(r.HighestPrice),low:num(r.LowestPrice),close:num(r.ClosingPrice),change:num(r.Change),volume:num(r.TradeVolume),value:num(r.TradeValue),transactions:num(r.Transaction)})}}],
+      ['上市估值','https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL',rows=>{for(const r of rows){const s=get(r.Code,r.Name,'上市');Object.assign(s,{pe:num(r.PEratio),yield:num(r.DividendYield),pb:num(r.PBratio)})}}],
+      ['上市月營收','https://openapi.twse.com.tw/v1/opendata/t187ap05_L',rows=>{for(const r of rows){const s=get(r['公司代號'],r['公司名稱'],'上市');Object.assign(s,{industry:r['產業別'],revMonth:r['資料年月'],revYoY:num(r['營業收入-去年同月增減(%)']),revMoM:num(r['營業收入-上月比較增減(%)']),revCumYoY:num(r['累計營業收入-前期比較增減(%)'])})}}],
+      ['上櫃行情','https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode||r.Code;if(!code)continue;const s=get(code,r.CompanyName||r.Name,'上櫃');Object.assign(s,{date:r.Date,open:num(r.Open),high:num(r.High),low:num(r.Low),close:num(r.Close),change:num(r.Change),volume:num(r.TradingShares||r.TradeVolume),value:num(r.TransactionAmount||r.TradeValue),transactions:num(r.TransactionNumber||r.Transaction)})}}],
+      ['上櫃估值','https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis',rows=>{for(const r of rows){const code=r.SecuritiesCompanyCode||r.Code;if(!code)continue;const s=get(code,r.CompanyName||r.Name,'上櫃');Object.assign(s,{pe:num(r.PriceEarningRatio||r.PEratio),yield:num(r.YieldRatio||r.DividendYield),pb:num(r.PriceBookRatio||r.PBratio)})}}],
+      ['上櫃月營收','https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O',rows=>{for(const r of rows){const code=r['公司代號']||r.SecuritiesCompanyCode;if(!code)continue;const s=get(code,r['公司名稱']||r.CompanyName,'上櫃');Object.assign(s,{industry:r['產業別'],revMonth:r['資料年月'],revYoY:num(r['營業收入-去年同月增減(%)']),revMoM:num(r['營業收入-上月比較增減(%)']),revCumYoY:num(r['累計營業收入-前期比較增減(%)'])})}}],
+    ];
+    await Promise.all(jobs.map(async([label,url,apply])=>{
+      try{const rows=await fetchJSON(url,url.includes('tpex.org')?15000:20000);if(!Array.isArray(rows)||!rows.length)throw new Error('空資料');apply(rows)}
+      catch(e){warnings.push(label+'抓取失敗（'+e.message+'），該部分不列入判讀')}
+    }));
+    const list=[...stocks.values()].filter(s=>s.code&&s.name&&s.close!=null);
+    for(const s of list)enrich(s);
+    const data={stocks:list,byCode:new Map(list.map(s=>[s.code,s])),warnings,fetchedAt:new Date().toISOString(),dataDate:list.find(s=>s.date)?.date||null};
+    if(list.length){cache=data;cacheAt=Date.now()}else if(cache){cache.warnings=warnings.concat('本次更新失敗，顯示上次成功資料');return cache}
+    return data;
+  })().finally(()=>inflight=null);
+  return inflight;
+}
+function enrich(s){
+  s.prevClose=(s.close!=null&&s.change!=null)?round(s.close-s.change):null;
+  s.changePct=s.prevClose?round(s.change/s.prevClose*100):null;
+  s.rangePct=(s.high!=null&&s.low!=null&&s.prevClose)?round((s.high-s.low)/s.prevClose*100):null;
+  s.closePos=(s.high>s.low)?round((s.close-s.low)/(s.high-s.low)*100,0):null;
+  s.lotCost=s.close!=null?Math.round(s.close*1000):null;
+  s.isETF=/^00/.test(s.code);
+  s.score=score(s).total;
+  return s;
+}
+function score(s){
+  let trend=50,valuation=50,growth=50,liquidity=50;
+  if(s.changePct!=null)trend+=clamp(s.changePct*6,-30,30);
+  if(s.closePos!=null)trend+=(s.closePos-50)*0.3;
+  if(s.pe!=null&&s.pe>0)valuation+=clamp((20-s.pe)*1.6,-35,30);else if(s.pe!=null&&s.pe<=0)valuation-=25;
+  if(s.pb!=null)valuation+=clamp((1.8-s.pb)*12,-25,20);
+  if(s.yield!=null)valuation+=clamp((s.yield-3)*4,-12,22);
+  if(s.revYoY!=null)growth+=clamp(s.revYoY*0.55,-35,38);
+  if(s.revCumYoY!=null)growth+=clamp(s.revCumYoY*0.45,-25,28);
+  if(s.volume!=null)liquidity+=clamp(Math.log10(Math.max(s.volume,1))-5.5,-25,35)*10;
+  if(s.rangePct!=null&&s.rangePct>6)liquidity-=12;
+  const d={trend:Math.round(clamp(trend,0,100)),valuation:Math.round(clamp(valuation,0,100)),growth:Math.round(clamp(growth,0,100)),liquidity:Math.round(clamp(liquidity,0,100))};
+  d.total=Math.round(d.trend*.25+d.valuation*.3+d.growth*.3+d.liquidity*.15);
+  return d;
+}
+function signals(s){
+  const good=[],bad=[];
+  const add=(arr,w,title,evidence,why)=>arr.push({w,title,evidence,why});
+  if(s.revYoY!=null){if(s.revYoY>=15)add(good,90,'月營收成長強',`月營收年增 ${round(s.revYoY,1)}%`,'營收是獲利的源頭，年增雙位數代表訂單或售價真的在擴張，不是只靠題材。');
+    else if(s.revYoY<=-10)add(bad,88,'月營收衰退',`月營收年增 ${round(s.revYoY,1)}%`,'營收縮水會直接壓縮獲利空間，股價要漲得靠市場願意給更高本益比，難度較高。');
+    else add(s.revYoY>=0?good:bad,45,s.revYoY>=0?'營收溫和成長':'營收小幅衰退',`月營收年增 ${round(s.revYoY,1)}%`,s.revYoY>=0?'成長不爆發但方向正確，適合看累計營收是否跟上。':'衰退幅度不大，但要確認是淡季還是訂單流失。');}
+  if(s.revCumYoY!=null){if(s.revCumYoY>=10)add(good,80,'累計營收趨勢向上',`累計營收年增 ${round(s.revCumYoY,1)}%`,'累計數字比單月更能排除一次性因素，代表今年整體動能比去年好。');
+    else if(s.revCumYoY<=-10)add(bad,80,'累計營收趨勢向下',`累計營收年增 ${round(s.revCumYoY,1)}%`,'不是單月波動，而是整年動能轉弱，基本面還沒看到拐點。');}
+  if(s.pe!=null){if(s.pe>0&&s.pe<=12)add(good,78,'本益比便宜',`本益比 ${round(s.pe,1)} 倍`,'用較低價格買到每一元獲利，容錯空間大；但要確認獲利不是景氣高峰的一次性數字。');
+    else if(s.pe>=35)add(bad,82,'本益比偏貴',`本益比 ${round(s.pe,1)} 倍`,'市場已先付了未來成長的錢，財報只要不如預期，修正幅度通常不小。');
+    else if(s.pe<=0)add(bad,90,'目前沒有獲利支撐',`本益比 ${round(s.pe,1)}`,'本益比為負或無意義代表近期虧損，股價靠轉機想像，風險明顯較高。');}
+  if(s.yield!=null){if(s.yield>=5)add(good,74,'殖利率大方',`殖利率 ${round(s.yield,2)}%`,'配息能提供下檔緩衝，股價不漲也有現金回報；仍要看配息是否來自穩定獲利。');
+    else if(s.yield<1.5)add(bad,48,'配息回報低',`殖利率 ${round(s.yield,2)}%`,'持有回報幾乎全靠股價上漲，等待期間沒有現金流補償。');}
+  if(s.pb!=null){if(s.pb<=1)add(good,62,'股價淨值比低',`股價淨值比 ${round(s.pb,2)} 倍`,'股價接近或低於帳面淨值，資產面有支撐；但低 PB 也可能反映市場不看好資產報酬率。');
+    else if(s.pb>=4)add(bad,60,'股價淨值比高',`股價淨值比 ${round(s.pb,2)} 倍`,'股價遠高於淨值，買的是未來成長預期，預期落空時評價下修空間大。');}
+  if(s.changePct!=null){if(s.changePct>=2)add(good,58,'今日趨勢強',`今日漲 ${round(s.changePct,2)}%，收盤位置 ${s.closePos??'—'}%`,'漲幅與收盤靠近日高，代表買盤願意追價，短線動能站在多方。');
+    else if(s.changePct<=-2)add(bad,62,'今日趨勢弱',`今日跌 ${round(Math.abs(s.changePct),2)}%，收盤位置 ${s.closePos??'—'}%`,'跌幅明顯且收盤偏弱，代表賣壓還沒消化完，短線不宜急著接。');}
+  if(s.volume!=null){if(s.volume>=5000000)add(good,52,'成交熱絡、流動性好',`成交量 ${(s.volume/1000).toLocaleString('zh-TW')} 張`,'量大代表進出容易、價差小，也表示市場關注度高。');
+    else if(s.volume<200000)add(bad,58,'成交量偏低',`成交量 ${(s.volume/1000).toLocaleString('zh-TW')} 張`,'量小容易被少量買賣拉動價格，進出成本與滑價風險較高。');}
+  if(s.rangePct!=null&&s.rangePct>=6)add(bad,66,'單日波動大',`今日高低震幅 ${round(s.rangePct,2)}%`,'震幅大代表多空分歧與停損容易被觸發，部位要比平常更保守。');
+  if(s.close>=10&&s.close<=300)add(good,40,'一張買得起',`股價 ${s.close} 元，一張約 ${(s.lotCost/10000).toFixed(1)} 萬元`,'不用天價股的資金壓力就能建立部位，分批進場與控管風險都比較容易。');
+  if(s.close>300)add(bad,55,'股價偏高、資金門檻高',`股價 ${s.close} 元，一張約 ${(s.lotCost/10000).toFixed(1)} 萬元`,'一張金額大，部位調整不靈活，漲跌一跳的金額感受也更強。');
+  if(s.isETF)add(good,46,'ETF 分散持股',`${s.code} 為 ETF`,'一檔分散多家公司，單一公司出事的衝擊被攤薄；但仍會跟著整體市場漲跌。');
+  const fill=(arr,kind)=>{const pool=kind==='good'?[
+    ['資料可追蹤','公開資料齊全程度中等','能用營收、估值與量能交叉驗證，不必只聽消息面。'],
+    ['價格位置可控','股價 '+s.close+' 元','可用關鍵價位規劃分批與停損，不必一次全押。'],
+    ['市場關注可觀察','成交量 '+(s.volume?Math.round(s.volume/1000).toLocaleString('zh-TW')+' 張':'—'),'量能變化能提前反映資金態度，適合每日追蹤。']]:[
+    ['仍需財報驗證','目前以公開行情與月營收為主','毛利率、負債與現金流未納入，結論不能只看這頁就下單。'],
+    ['大盤風險無法消除','台股整體波動會連動個股','再好的公司遇到系統性下跌也會跌，部位控管比選股更重要。'],
+    ['單日訊號會翻轉','今日漲跌 '+ (s.changePct??'—') +'%','短線動能一天就能反轉，要看連續幾天量價是否一致。']];
+    for(const p of pool){if(arr.length>=3)break;if(!arr.some(x=>x.title===p[0]))add(arr,10,p[0],p[1],p[2])}};
+  good.sort((a,b)=>b.w-a.w);bad.sort((a,b)=>b.w-a.w);fill(good,'good');fill(bad,'bad');
+  return{strengths:good.slice(0,3).map(({w,...x})=>x),weaknesses:bad.slice(0,3).map(({w,...x})=>x)};
+}
+function analyze(s,realtime=null){
+  const d=score(s),sig=signals(s);
+  const verdict=d.total>=70?'體質偏強，值得深入研究':d.total>=55?'中性偏好，等更好價格或更多證據':d.total>=40?'中性偏弱，先觀察不急':'風險偏高，先避開或只小部位研究';
+  return{...publicStock(s),realtime,scores:d,verdict,...sig,
+    keyLevels:{support:s.low,resistance:s.high,prevClose:s.prevClose,limitUp:s.prevClose?round(s.prevClose*1.1):null,limitDown:s.prevClose?round(s.prevClose*0.9):null,
+      note:'支撐看今日低點、壓力看今日高點；跌破低點且量放大代表短線轉弱，突破高點且量跟上才算有效轉強。'},
+    valuationNote:s.pe==null?'估值資料不足，不能只用價格高低判斷便宜。':s.pe<=12?'估值在便宜區，重點是確認獲利能否維持。':s.pe>=35?'估值已反映高度成長預期，重點是財報能否超越預期。':'估值在中間區，股價方向主要由營收與獲利變化決定。',
+    watch:['下個月營收年增是否延續','成交量是否連續放大或萎縮','股價是否站穩今日高低點區間','法說會與財報毛利率變化'],
+    scenarios:{bull:'營收延續成長且量能放大，評價有上修空間。',base:'營收持平、估值不變，股價以區間震盪為主。',bear:'營收轉弱或大盤修正，高估值與弱趨勢會先被賣。'},
+    disclaimer:'公開資料整理，不是買賣建議、不保證獲利。'};
+}
+function publicStock(s){const{...x}=s;return x}
+function board(data){
+  const pool=data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000);
+  const used=new Set();
+  const pick=(fn,reason)=>pool.filter(s=>!used.has(s.code)).map(s=>[fn(s),s]).filter(([v])=>v!=null&&Number.isFinite(v)).sort((a,b)=>b[0]-a[0]).slice(0,3).map(([,s])=>{used.add(s.code);return{...publicStock(s),reason:reason(s)}});
+  const cats=[
+    {key:'growth',title:'成長最強',desc:'月營收與累計營收一起看，不挑一次性暴衝',items:pick(s=>(s.revYoY!=null&&s.revYoY<250&&s.revCumYoY>0&&(s.pe==null||s.pe<45))?s.revYoY+s.revCumYoY:null,s=>`月營收年增 ${round(s.revYoY,1)}%、累計 ${round(s.revCumYoY,1)}%，股價 ${s.close} 元一張約 ${(s.lotCost/10000).toFixed(1)} 萬，成長有數字支撐。`)},
+    {key:'dividend',title:'配息大方',desc:'殖利率高，同時本益比不能太誇張',items:pick(s=>(s.yield>=3.5&&s.pe>0&&s.pe<28)?s.yield*3-s.pe*0.2:null,s=>`殖利率 ${round(s.yield,2)}%、本益比 ${round(s.pe,1)} 倍，配息與估值相對平衡。`)},
+    {key:'cheap',title:'價格便宜',desc:'本益比與股價淨值比低，先看容錯空間',items:pick(s=>(s.pe>0&&s.pe<18&&s.pb!=null)?(18-s.pe)*2+(2-s.pb)*8+(s.yield||0):null,s=>`本益比 ${round(s.pe,1)} 倍、股價淨值比 ${round(s.pb,2)} 倍，評價不高，錯了也比較有緩衝。`)},
+    {key:'trend',title:'趨勢最強',desc:'今日漲幅、收盤位置與成交量一起看',items:pick(s=>(s.changePct!=null&&s.changePct>0)?s.changePct*10+(s.closePos||0)*0.3+Math.log10(s.volume||1)*5:null,s=>`今日漲 ${round(s.changePct,2)}%、收盤位置 ${s.closePos??'—'}%，買盤態度積極；追高前先看壓力位。`)},
+  ];
+  return{categories:cats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
+    rule:'只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買。'};
+}
+async function misStock(code){
+  for(const [pre,market] of [['tse_','上市'],['otc_','上櫃']]){
+    try{const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(pre+code+'.tw')+'&json=1&delay=0',8000);
+      const r=j.msgArray&&j.msgArray[0];if(r&&r.n){const s={code,name:r.n,market,date:r.d,open:num(r.o),high:num(r.h),low:num(r.l),close:num(r.z)||num(r.y),change:(num(r.z)&&num(r.y))?round(num(r.z)-num(r.y)):null,volume:num(r.v)?num(r.v)*1000:null};return enrich(s)}}catch(e){}
+  }return null}
+async function realtime(s){
+  try{
+    const ex=(s.market==='上櫃'?'otc_':'tse_')+s.code+'.tw';
+    const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(ex)+'&json=1&delay=0',8000);
+    const r=j.msgArray&&j.msgArray[0];if(!r)return null;
+    const price=num(r.z)||num(r.y);
+    return{price,open:num(r.o),high:num(r.h),low:num(r.l),prevClose:num(r.y),volumeLots:num(r.v),time:r.t||null,date:r.d||null,
+      isRealtime:num(r.z)!=null,note:num(r.z)!=null?'盤中即時行情（約5秒延遲）':'目前無盤中成交價，顯示最近收盤參考'};
+  }catch(e){return{error:'即時行情抓取失敗：'+e.message,note:'顯示證交所／櫃買收盤統計'}}
+}
+function sendJSON(res,obj,status=200){const b=JSON.stringify(obj);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(b)}
+const MIME={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png'};
+const server=http.createServer(async(req,res)=>{
+  try{
+    const u=new URL(req.url,'http://x');
+    if(u.pathname==='/api/health'){return sendJSON(res,{ok:true,service:'taiwan-stock-analyzer',time:new Date().toISOString(),cached:!!cache,stocks:cache?cache.stocks.length:0})}
+    if(u.pathname.startsWith('/api/')){
+      const data=await loadData();
+      if(!data.stocks.length)return sendJSON(res,{error:'公開資料暫時抓不到，請稍後再試',warnings:data.warnings},503);
+      if(u.pathname==='/api/board')return sendJSON(res,board(data));
+      if(u.pathname==='/api/search'){const q=(u.searchParams.get('q')||'').trim().toLowerCase();
+        let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(publicStock);
+        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[publicStock(m)]}return sendJSON(res,{items,warnings:data.warnings,dataDate:data.dataDate})}
+      if(u.pathname==='/api/analyze'){const code=(u.searchParams.get('code')||'').trim();
+        let s=data.byCode.get(code)||data.stocks.find(x=>x.name===code);if(!s&&/^[0-9A-Za-z]{4,6}$/.test(code))s=await misStock(code.toUpperCase());
+        if(!s)return sendJSON(res,{error:'找不到這檔股票，請確認代號或名稱'},404);
+        return sendJSON(res,{analysis:analyze(s,await realtime(s)),warnings:data.warnings,dataDate:data.dataDate,fetchedAt:data.fetchedAt})}
+      return sendJSON(res,{error:'unknown api'},404);
+    }
+    let p=u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname);
+    const file=path.normalize(path.join(PUB,p));
+    if(!file.startsWith(PUB)||!fs.existsSync(file)||fs.statSync(file).isDirectory()){res.writeHead(404,{'Content-Type':'text/plain; charset=utf-8'});return res.end('Not found')}
+    res.writeHead(200,{'Content-Type':MIME[path.extname(file)]||'application/octet-stream','Cache-Control':'no-cache'});
+    fs.createReadStream(file).pipe(res);
+  }catch(e){sendJSON(res,{error:'伺服器錯誤：'+e.message},500)}
+});
+loadData().catch(()=>{});
+server.listen(PORT,()=>console.log('Taiwan stock analyzer listening on '+PORT));
