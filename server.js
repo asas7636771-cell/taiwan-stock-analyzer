@@ -1,12 +1,27 @@
 'use strict';
-const http=require('http'),fs=require('fs'),path=require('path');
+const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
 const PORT=process.env.PORT||3000;
 const POLAR_CHECKOUT_URL=(process.env.POLAR_CHECKOUT_URL||'').trim()||null;
 const UNLOCK_CODE=(process.env.UNLOCK_CODE||'').trim()||null;
+const ADMIN_CODE=(process.env.ADMIN_CODE||'').trim()||UNLOCK_CODE;
+const DATA_FILE=process.env.DATA_FILE||path.join(__dirname,'data.json');
+let adminData={codes:[]};
+try{if(fs.existsSync(DATA_FILE)){const j=JSON.parse(fs.readFileSync(DATA_FILE,'utf8'));if(j&&Array.isArray(j.codes))adminData=j}}catch(e){console.error('data.json 讀取失敗，從空清單開始：'+e.message)}
+function saveAdminData(){try{const tmp=DATA_FILE+'.tmp';fs.writeFileSync(tmp,JSON.stringify(adminData,null,2));fs.renameSync(tmp,DATA_FILE)}catch(e){console.error('data.json 寫入失敗：'+e.message)}}
+function safeEq(a,b){if(!a||!b)return false;const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&crypto.timingSafeEqual(x,y)}
+function isAdmin(req){return !!ADMIN_CODE&&safeEq(req.headers['x-admin-code'],ADMIN_CODE)}
+function findCodeRecord(code){return adminData.codes.find(c=>safeEq(c.code,code))||null}
+function findTokenRecord(token){if(!token)return null;return adminData.codes.find(c=>c.active&&(c.tokens||[]).some(t=>safeEq(t,token)))||null}
+function publicCodeRecord(c){return{id:c.id,email:c.email,code:c.code,reusable:!!c.reusable,active:!!c.active,used:!!c.used,usedCount:c.usedCount||0,createdAt:c.createdAt,lastUsedAt:c.lastUsedAt||null}}
+function genMemberCode(){const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';const seg=()=>Array.from({length:4},()=>chars[crypto.randomInt(chars.length)]).join('');let code;do{code=seg()+'-'+seg()+'-'+seg()}while(findCodeRecord(code));return code}
+async function readJSONBody(req){let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)break}try{return JSON.parse(body||'{}')}catch(e){return{}}}
 const PRICE='US$11/月';
 function isUnlocked(req,u){
-  const code=req.headers['x-unlock-code'];
-  if(UNLOCK_CODE&&code&&String(code).trim()===UNLOCK_CODE)return true;
+  const code=req.headers['x-unlock-code']?String(req.headers['x-unlock-code']).trim():'';
+  if(code&&UNLOCK_CODE&&safeEq(code,UNLOCK_CODE))return true;
+  if(code&&findTokenRecord(code))return true;
+  const rec=code?findCodeRecord(code):null;
+  if(rec&&rec.active&&rec.reusable)return true;
   return u.searchParams.get('unlocked')==='1';
 }
 function paywall(){return{locked:true,price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,
@@ -182,14 +197,53 @@ const server=http.createServer(async(req,res)=>{
   try{
     const u=new URL(req.url,'http://x');
     if(u.pathname==='/api/health'){return sendJSON(res,{ok:true,service:'taiwan-stock-analyzer',time:new Date().toISOString(),cached:!!cache,stocks:cache?cache.stocks.length:0})}
-    if(u.pathname==='/api/config'){return sendJSON(res,{price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,unlockCodeReady:!!UNLOCK_CODE})}
+    if(u.pathname==='/api/config'){return sendJSON(res,{price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,unlockCodeReady:!!UNLOCK_CODE||adminData.codes.some(c=>c.active),adminReady:!!ADMIN_CODE})}
     if(u.pathname==='/api/unlock'){
       if(req.method!=='POST')return sendJSON(res,{error:'method not allowed'},405);
-      if(!UNLOCK_CODE)return sendJSON(res,{ok:false,error:'解鎖碼尚未設定，請聯絡站主'},503);
-      let body='';for await(const chunk of req){body+=chunk;if(body.length>4096)break}
-      let code='';try{code=String(JSON.parse(body||'{}').code||'').trim()}catch(e){}
-      if(code&&code===UNLOCK_CODE)return sendJSON(res,{ok:true,unlocked:true,message:'解鎖成功'});
-      return sendJSON(res,{ok:false,error:'解鎖碼不正確'},401);
+      const body=await readJSONBody(req);
+      const code=String(body.code||'').trim();
+      if(code&&UNLOCK_CODE&&safeEq(code,UNLOCK_CODE))return sendJSON(res,{ok:true,unlocked:true,token:code,message:'解鎖成功'});
+      const rec=code?findCodeRecord(code):null;
+      if(rec){
+        if(!rec.active)return sendJSON(res,{ok:false,error:'這組開通碼已被站長停用'},403);
+        if(!rec.reusable&&rec.used)return sendJSON(res,{ok:false,error:'這組一次性開通碼已使用過'},403);
+        rec.used=true;rec.usedCount=(rec.usedCount||0)+1;rec.lastUsedAt=new Date().toISOString();
+        const token=crypto.randomBytes(24).toString('hex');
+        rec.tokens=rec.tokens||[];rec.tokens.push(token);saveAdminData();
+        return sendJSON(res,{ok:true,unlocked:true,token,email:rec.email,reusable:!!rec.reusable,message:'會員開通成功'});
+      }
+      if(!UNLOCK_CODE&&!adminData.codes.length)return sendJSON(res,{ok:false,error:'解鎖碼尚未設定，請聯絡站主'},503);
+      return sendJSON(res,{ok:false,error:'開通碼不正確'},401);
+    }
+    if(u.pathname.startsWith('/api/admin/')){
+      if(!ADMIN_CODE)return sendJSON(res,{ok:false,error:'站長碼尚未設定（請設定 ADMIN_CODE 或 UNLOCK_CODE）'},503);
+      if(u.pathname==='/api/admin/login'){
+        if(req.method!=='POST')return sendJSON(res,{error:'method not allowed'},405);
+        const body=await readJSONBody(req);
+        if(safeEq(String(body.code||'').trim(),ADMIN_CODE))return sendJSON(res,{ok:true,message:'站長登入成功'});
+        return sendJSON(res,{ok:false,error:'站長碼不正確'},401);
+      }
+      if(!isAdmin(req))return sendJSON(res,{ok:false,error:'請先輸入站長碼'},401);
+      if(u.pathname==='/api/admin/codes'&&req.method==='GET'){
+        return sendJSON(res,{ok:true,codes:adminData.codes.map(publicCodeRecord),
+          note:'開通碼保存在伺服器記憶體與 data.json；Render 免費版重啟或重新部署可能遺失，正式版需接資料庫。'});
+      }
+      if(u.pathname==='/api/admin/codes'&&req.method==='POST'){
+        const body=await readJSONBody(req);
+        const email=String(body.email||'').trim().toLowerCase();
+        if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return sendJSON(res,{ok:false,error:'Email 格式不對'},400);
+        const rec={id:crypto.randomUUID(),email,code:genMemberCode(),reusable:!!body.reusable,active:true,used:false,usedCount:0,tokens:[],createdAt:new Date().toISOString(),lastUsedAt:null};
+        adminData.codes.unshift(rec);saveAdminData();
+        return sendJSON(res,{ok:true,record:publicCodeRecord(rec),message:'已產生專屬會員開通碼，請傳給對方在付費牆輸入'});
+      }
+      const m=u.pathname.match(/^\/api\/admin\/codes\/([^/]+)\/(disable|enable)$/);
+      if(m&&req.method==='POST'){
+        const rec=adminData.codes.find(c=>c.id===decodeURIComponent(m[1]));
+        if(!rec)return sendJSON(res,{ok:false,error:'找不到這組開通碼'},404);
+        rec.active=m[2]==='enable';saveAdminData();
+        return sendJSON(res,{ok:true,record:publicCodeRecord(rec),message:rec.active?'已重新啟用':'已停用，對方用這組碼與已開通裝置都會失效'});
+      }
+      return sendJSON(res,{error:'unknown admin api'},404);
     }
     if(u.pathname.startsWith('/api/')){
       const unlocked=isUnlocked(req,u);
