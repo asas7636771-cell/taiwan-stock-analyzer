@@ -3,6 +3,33 @@ if(new URLSearchParams(location.search).get('paid')==='1'){localStorage.setItem(
 const unlocked=()=>localStorage.getItem('stockPaid')==='1'||!!localStorage.getItem('stockUnlockCode');
 function showPaywall(){$('paywall').scrollIntoView({behavior:'smooth'});$('unlockMsg').textContent='這是付費內容：訂閱 US$11/月，或輸入已付費解鎖碼。'}
 window.showPaywall=showPaywall;
+
+const users=()=>{try{return JSON.parse(localStorage.getItem('stockUsers')||'{}')}catch{return{}}};
+const session=()=>localStorage.getItem('stockSession')||'';
+async function hashPw(email,pw){const data=new TextEncoder().encode(email.toLowerCase()+'::'+pw);const buf=await crypto.subtle.digest('SHA-256',data);return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')}
+function renderAuth(){
+  const email=session();const logged=!!email&&!!users()[email];
+  $('authGate').hidden=logged;$('memberContent').hidden=!logged;$('searchBox').hidden=!logged;$('results').hidden=!logged;
+  $('accountBar').innerHTML=logged?`👤 ${esc(email)} <button id="logoutBtn">登出</button>`:'';
+  if(logged)$('logoutBtn').onclick=()=>{localStorage.removeItem('stockSession');location.reload()};
+  if(!logged)$('status').textContent='請先註冊或登入，註冊後免費看每日第1支。';
+  return logged;
+}
+async function register(){
+  const email=$('authEmail').value.trim().toLowerCase(),pw=$('authPassword').value;
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return $('authMsg').textContent='❌ Email 格式不對';
+  if(pw.length<6)return $('authMsg').textContent='❌ 密碼至少6字';
+  const u=users();if(u[email])return $('authMsg').textContent='❌ 這個 Email 已註冊，請直接登入';
+  u[email]={hash:await hashPw(email,pw),created:new Date().toISOString()};
+  localStorage.setItem('stockUsers',JSON.stringify(u));localStorage.setItem('stockSession',email);
+  $('authPassword').value='';renderAuth();$('status').textContent='✅ 註冊成功，正在載入每日第1支…';loadPaywall();loadBoard();
+}
+async function login(){
+  const email=$('authEmail').value.trim().toLowerCase(),pw=$('authPassword').value;const u=users()[email];
+  if(!u)return $('authMsg').textContent='❌ 找不到這個帳號，請先註冊（本機帳號換手機需重新註冊）';
+  if(u.hash!==await hashPw(email,pw))return $('authMsg').textContent='❌ 密碼不對';
+  localStorage.setItem('stockSession',email);$('authPassword').value='';renderAuth();loadPaywall();loadBoard();
+}
 const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=2)=>v==null?'—':Number(v).toLocaleString('zh-TW',{maximumFractionDigits:d});
 async function api(p){const sep=p.includes('?')?'&':'?';const url=unlocked()?p+sep+'unlocked=1':p;
@@ -61,5 +88,5 @@ async function search(){
     $('results').innerHTML=items.length?items.map(s=>s.locked?`<button class="result locked" onclick="showPaywall()">${esc(s.code)} ${esc(s.name)}・${esc(s.market)}・🔒 深度分析付費解鎖</button>`:`<button class="result" onclick="analyze('${esc(s.code)}',true)">${esc(s.code)} ${esc(s.name)}・${esc(s.market)}・${fmt(s.close)} 元</button>`).join(''):'<p>找不到，請確認代號或名稱。</p>';
   }catch(e){$('results').textContent='搜尋失敗：'+e.message}
 }
-$('go').onclick=search;$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
-$('unlockBtn').onclick=tryUnlock;$('unlockCode').addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()});window.analyze=analyze;loadPaywall();loadBoard();
+$('registerBtn').onclick=register;$('loginBtn').onclick=login;$('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('go').onclick=search;$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
+$('unlockBtn').onclick=tryUnlock;$('unlockCode').addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()});window.analyze=analyze;if(renderAuth()){loadPaywall();loadBoard()}
