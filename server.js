@@ -1,7 +1,6 @@
 'use strict';
 const http=require('http'),fs=require('fs'),path=require('path'),crypto=require('crypto');
 const PORT=process.env.PORT||3000;
-const POLAR_CHECKOUT_URL=(process.env.POLAR_CHECKOUT_URL||'').trim()||null;
 const UNLOCK_CODE=(process.env.UNLOCK_CODE||'').trim()||null;
 const ADMIN_CODE=(process.env.ADMIN_CODE||'').trim()||UNLOCK_CODE;
 const OWNER_EMAIL=((process.env.OWNER_EMAIL||'asas7636771@gmail.com').trim().toLowerCase())||null;
@@ -16,23 +15,8 @@ function findTokenRecord(token){if(!token)return null;return adminData.codes.fin
 function publicCodeRecord(c){return{id:c.id,email:c.email,code:c.code,reusable:!!c.reusable,active:!!c.active,used:!!c.used,usedCount:c.usedCount||0,createdAt:c.createdAt,lastUsedAt:c.lastUsedAt||null}}
 function genMemberCode(){const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';const seg=()=>Array.from({length:4},()=>chars[crypto.randomInt(chars.length)]).join('');let code;do{code=seg()+'-'+seg()+'-'+seg()}while(findCodeRecord(code));return code}
 async function readJSONBody(req){let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)break}try{return JSON.parse(body||'{}')}catch(e){return{}}}
-const PRICE='US$11/月';
 function isOwner(req,u){const e=String(req.headers['x-user-email']||u.searchParams.get('owner')||u.searchParams.get('email')||'').trim().toLowerCase();return !!OWNER_EMAIL&&!!e&&e===OWNER_EMAIL}
-function isUnlocked(req,u){
-  if(isOwner(req,u))return true;
-  const code=req.headers['x-unlock-code']?String(req.headers['x-unlock-code']).trim():'';
-  if(code&&UNLOCK_CODE&&safeEq(code,UNLOCK_CODE))return true;
-  if(code&&findTokenRecord(code))return true;
-  const rec=code?findCodeRecord(code):null;
-  if(rec&&rec.active&&rec.reusable)return true;
-  return u.searchParams.get('unlocked')==='1';
-}
-function paywall(){return{locked:true,price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,
-  message:POLAR_CHECKOUT_URL?'訂閱 '+PRICE+' 解鎖全部每日推薦、精選12與搜尋深度分析。':'付費訂閱即將開放，尚未設定付款連結，現在不能付款。已付費用戶可輸入解鎖碼。',
-  disclaimer:'公開資料整理，不是買賣建議、不保證獲利。'}}
-function maskPick(s,rank){return{locked:true,rank:rank||null,code:'🔒',name:'付費解鎖',market:s.market||null,industry:s.industry||null,
-  close:null,changePct:null,lotCost:null,score:null,composite:null,reason:'訂閱 '+PRICE+' 後顯示股票名稱、價格與完整理由。',
-  whyProfit:null,watchPrice:null,stopLoss:null,risk:null,noBuy:null}}
+function isUnlocked(req,u){return true}
 const PUB=path.join(__dirname,'public');
 const num=v=>{if(v==null)return null;const n=parseFloat(String(v).replace(/,/g,'').replace('%',''));return Number.isFinite(n)?n:null};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -174,10 +158,10 @@ function board(data,unlocked=false,owner=false){
     {key:'trend',title:'趨勢最強',desc:'今日漲幅、收盤位置與成交量一起看',items:pick(s=>(s.changePct!=null&&s.changePct>0)?s.changePct*10+(s.closePos||0)*0.3+Math.log10(s.volume||1)*5:null,s=>`今日漲 ${round(s.changePct,2)}%、收盤位置 ${s.closePos??'—'}%，買盤態度積極；追高前先看壓力位。`)},
   ];
   const daily=dailyPicks(pool);
-  const shownDaily=unlocked?daily:daily.map((s,i)=>i===0?{...s,locked:false,free:true}:maskPick(s,i+1));
-  const shownCats=unlocked?cats:cats.map(c=>({...c,items:c.items.map((s,i)=>maskPick(s,i+1))}));
-  return{unlocked,owner:!!owner,paywall:unlocked?null:paywall(),daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
-    rule:'免費看每日推薦第1支完整分析；訂閱 '+PRICE+' 解鎖其餘每日2支、精選12與搜尋深度分析。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買、不保證獲利。'};
+  const shownDaily=daily.map(s=>({...s,locked:false,free:true}));
+  const shownCats=cats;
+  return{unlocked:true,free:true,owner:!!owner,paywall:null,daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
+    rule:'完全免費使用：註冊後每日3支、精選12與搜尋分析全部開放。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買；非投資建議、不保證獲利。'};
 }
 async function misStock(code){
   for(const [pre,market] of [['tse_','上市'],['otc_','上櫃']]){
@@ -200,7 +184,7 @@ const server=http.createServer(async(req,res)=>{
   try{
     const u=new URL(req.url,'http://x');
     if(u.pathname==='/api/health'){return sendJSON(res,{ok:true,service:'taiwan-stock-analyzer',time:new Date().toISOString(),cached:!!cache,stocks:cache?cache.stocks.length:0})}
-    if(u.pathname==='/api/config'){return sendJSON(res,{price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,unlockCodeReady:!!UNLOCK_CODE||adminData.codes.some(c=>c.active),adminReady:!!ADMIN_CODE,owner:isOwner(req,u),unlocked:isUnlocked(req,u)})}
+    if(u.pathname==='/api/config'){return sendJSON(res,{free:true,adminReady:!!ADMIN_CODE,owner:isOwner(req,u),unlocked:true})}
     if(u.pathname==='/api/unlock'){
       if(req.method!=='POST')return sendJSON(res,{error:'method not allowed'},405);
       const body=await readJSONBody(req);
@@ -237,7 +221,7 @@ const server=http.createServer(async(req,res)=>{
         if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return sendJSON(res,{ok:false,error:'Email 格式不對'},400);
         const rec={id:crypto.randomUUID(),email,code:genMemberCode(),reusable:!!body.reusable,active:true,used:false,usedCount:0,tokens:[],createdAt:new Date().toISOString(),lastUsedAt:null};
         adminData.codes.unshift(rec);saveAdminData();
-        return sendJSON(res,{ok:true,record:publicCodeRecord(rec),message:'已產生專屬會員開通碼，請傳給對方在付費牆輸入'});
+        return sendJSON(res,{ok:true,record:publicCodeRecord(rec),message:'已產生專屬會員開通碼（網站完全免費，開通碼僅供站長管理紀錄）'});
       }
       const m=u.pathname.match(/^\/api\/admin\/codes\/([^/]+)\/(disable|enable)$/);
       if(m&&req.method==='POST'){
@@ -255,13 +239,12 @@ const server=http.createServer(async(req,res)=>{
       const freeCode=(dailyPicks(poolFor(data))[0]||{}).code||null;
       if(u.pathname==='/api/board')return sendJSON(res,board(data,unlocked,isOwner(req,u)));
       if(u.pathname==='/api/search'){const q=(u.searchParams.get('q')||'').trim().toLowerCase();
-        let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(s=>({...publicStock(s),locked:!unlocked&&s.code!==freeCode}));
-        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...publicStock(m),locked:!unlocked&&m.code!==freeCode}]}return sendJSON(res,{items,unlocked,paywall:unlocked?null:paywall(),warnings:data.warnings,dataDate:data.dataDate})}
+        let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(s=>({...publicStock(s),locked:false}));
+        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...publicStock(m),locked:false}]}return sendJSON(res,{items,unlocked:true,free:true,paywall:null,warnings:data.warnings,dataDate:data.dataDate})}
       if(u.pathname==='/api/analyze'){const code=(u.searchParams.get('code')||'').trim();
         let s=data.byCode.get(code)||data.stocks.find(x=>x.name===code);if(!s&&/^[0-9A-Za-z]{4,6}$/.test(code))s=await misStock(code.toUpperCase());
         if(!s)return sendJSON(res,{error:'找不到這檔股票，請確認代號或名稱'},404);
-        if(!unlocked&&s.code!==freeCode)return sendJSON(res,{error:'深度分析為付費內容',...paywall()},402);
-        return sendJSON(res,{analysis:analyze(s,await realtime(s)),unlocked,free:!unlocked,warnings:data.warnings,dataDate:data.dataDate,fetchedAt:data.fetchedAt})}
+        return sendJSON(res,{analysis:analyze(s,await realtime(s)),unlocked:true,free:true,warnings:data.warnings,dataDate:data.dataDate,fetchedAt:data.fetchedAt})}
       return sendJSON(res,{error:'unknown api'},404);
     }
     let p=u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname);
