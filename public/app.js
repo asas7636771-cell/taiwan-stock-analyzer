@@ -1,8 +1,5 @@
 const $=id=>document.getElementById(id);
-if(new URLSearchParams(location.search).get('paid')==='1'){localStorage.setItem('stockPaid','1');history.replaceState(null,'',location.pathname)}
-const unlocked=()=>localStorage.getItem('stockPaid')==='1'||!!localStorage.getItem('stockUnlockCode');
-function showPaywall(){$('paywall').scrollIntoView({behavior:'smooth'});$('unlockMsg').textContent='這是付費內容：訂閱 US$11/月，或輸入已付費解鎖碼。'}
-window.showPaywall=showPaywall;
+const unlocked=()=>true;
 
 const users=()=>{try{return JSON.parse(localStorage.getItem('stockUsers')||'{}')}catch{return{}}};
 const session=()=>localStorage.getItem('stockSession')||'';
@@ -12,7 +9,7 @@ function renderAuth(){
   $('authGate').hidden=logged;$('memberContent').hidden=!logged;$('searchBox').hidden=!logged;$('results').hidden=!logged;
   $('accountBar').innerHTML=logged?`👤 ${esc(email)} <button id="logoutBtn">登出</button>`:'';
   if(logged)$('logoutBtn').onclick=()=>{localStorage.removeItem('stockSession');location.reload()};
-  if(!logged)$('status').textContent='請先註冊或登入，註冊後免費看每日第1支。';
+  if(!logged)$('status').textContent='請先註冊或登入，註冊後完全免費看全部。';
   return logged;
 }
 async function register(){
@@ -22,43 +19,24 @@ async function register(){
   const u=users();if(u[email])return $('authMsg').textContent='❌ 這個 Email 已註冊，請直接登入';
   u[email]={hash:await hashPw(email,pw),created:new Date().toISOString()};
   localStorage.setItem('stockUsers',JSON.stringify(u));localStorage.setItem('stockSession',email);
-  $('authPassword').value='';renderAuth();$('status').textContent='✅ 註冊成功，正在載入每日第1支…';loadPaywall();loadBoard();
+  $('authPassword').value='';renderAuth();$('status').textContent='✅ 註冊成功，正在載入全部內容…';loadBoard();
 }
 async function login(){
   const email=$('authEmail').value.trim().toLowerCase(),pw=$('authPassword').value;const u=users()[email];
   if(!u)return $('authMsg').textContent='❌ 找不到這個帳號，請先註冊（本機帳號換手機需重新註冊）';
   if(u.hash!==await hashPw(email,pw))return $('authMsg').textContent='❌ 密碼不對';
-  localStorage.setItem('stockSession',email);$('authPassword').value='';renderAuth();loadPaywall();loadBoard();
+  localStorage.setItem('stockSession',email);$('authPassword').value='';renderAuth();loadBoard();
 }
 const esc=s=>String(s??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,d=2)=>v==null?'—':Number(v).toLocaleString('zh-TW',{maximumFractionDigits:d});
-async function api(p){const sep=p.includes('?')?'&':'?';const url=unlocked()?p+sep+'unlocked=1':p;
-  const headers={};const c=localStorage.getItem('stockUnlockCode');if(c)headers['x-unlock-code']=c;if(session())headers['x-user-email']=session();
-  const r=await fetch(url,{headers});const j=await r.json().catch(()=>({}));
-  if(r.status===402){const e=new Error(j.error||'付費內容');e.locked=true;e.paywall=j;throw e}
-  if(!r.ok)throw new Error(j.error||'讀取失敗');return j}
-async function loadPaywall(){
-  try{const c=await (await fetch('/api/config',{headers:session()?{'x-user-email':session()}:{}})).json();
-    if(c.owner){$('payState').innerHTML='<b>👑 站長會員：全部開放，不用付費。</b>';$('subscribeBox').innerHTML='';document.querySelector('#paywall h2').innerHTML='👑 站長會員 <span class="hint">全部開放</span>';return}
-    if(unlocked()){$('payState').innerHTML='<b>✅ 已解鎖，全部內容開放。</b>';$('subscribeBox').innerHTML='';return}
-    $('subscribeBox').innerHTML=c.checkoutReady?`<a class="subscribe" href="${esc(c.checkoutUrl)}">訂閱 ${esc(c.price)} 解鎖全部</a>`:'<span class="subscribe disabled">訂閱即將開放</span> <span class="hint">付款連結尚未設定，現在不能付款</span>';
-  }catch(e){$('subscribeBox').innerHTML='<span class="subscribe disabled">訂閱即將開放</span>'}
-}
-async function tryUnlock(){
-  const code=$('unlockCode').value.trim();if(!code)return;
-  try{const r=await fetch('/api/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
-    const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'解鎖失敗');
-    localStorage.setItem('stockUnlockCode',j.token||code);localStorage.setItem('stockPaid','1');
-    $('unlockMsg').textContent='✅ 解鎖成功，重新載入全部內容…';await loadPaywall();await loadBoard();
-  }catch(e){$('unlockMsg').textContent='❌ '+e.message}
-}
+async function api(p){const headers={};if(session())headers['x-user-email']=session();const r=await fetch(p,{headers});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'讀取失敗');return j}
 function pct(v){if(v==null)return'—';return `<span class="${v>=0?'up':'down'}">${v>=0?'▲':'▼'} ${Math.abs(v).toFixed(2)}%</span>`}
 async function loadBoard(){
   try{const b=await api('/api/board');
     $('status').textContent=`已掃描 ${b.screened} 檔符合價格與量能條件，精選 ${b.total} 支｜資料日期 ${b.dataDate||'—'}｜${b.rule}`+(b.warnings?.length?'｜注意：'+b.warnings.join('；'):'');
-    $('daily3').innerHTML=(b.daily3||[]).map((s,i)=>s.locked?`<button class="pick daily locked" onclick="showPaywall()"><b>${i+1}. 🔒 付費解鎖</b><div class="reason blur">股票名稱・價格・為什麼有賺頭潛力・買入觀察價・停損風險</div><div class="reason">${esc(s.reason)}</div></button>`:`<button class="pick daily" onclick="analyze('${esc(s.code)}',true)"><b>${i+1}. ${esc(s.code)} ${esc(s.name)}${s.free?'（免費）':''}</b><span class="price">${fmt(s.close)} 元</span><div>${pct(s.changePct)}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・綜合 ${s.composite}</div><div class="reason"><b>為什麼有賺頭潛力：</b>${esc(s.whyProfit)}<br><b>買入觀察價：</b>${fmt(s.watchPrice)} 元附近<br><b>停損／風險：</b>${esc(s.risk)}<br><b>什麼情況不買：</b>${esc(s.noBuy)}</div></button>`).join('')||'<p>今天沒有符合嚴格條件的平民股，寧缺勿濫。</p>';
-    $('board').innerHTML=b.categories.map(c=>`<div class="cat"><h3>${esc(c.title)}</h3><p>${esc(c.desc)}</p>${c.items.map(s=>s.locked?`<button class="pick locked" onclick="showPaywall()"><b>🔒 付費解鎖</b><div class="reason blur">股票名稱・價格・挑選理由</div><div class="reason">${esc(s.reason)}</div></button>`:`<button class="pick" onclick="analyze('${esc(s.code)}',true)"><b>${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.close)} 元</span><div>${pct(s.changePct)}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・體質 ${s.score}</div><div class="reason">${esc(s.reason)}</div></button>`).join('')||'<p>目前沒有符合條件的股票</p>'}</div>`).join('');
-    const first=(b.daily3||[]).find(x=>!x.locked)||b.categories.flatMap(c=>c.items).find(x=>!x.locked);if(first)await analyze(first.code,false);
+    $('daily3').innerHTML=(b.daily3||[]).map((s,i)=>`<button class="pick daily" onclick="analyze('${esc(s.code)}',true)"><b>${i+1}. ${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.close)} 元</span><div>${pct(s.changePct)}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・綜合 ${s.composite}</div><div class="reason"><b>為什麼有賺頭潛力：</b>${esc(s.whyProfit)}<br><b>買入觀察價：</b>${fmt(s.watchPrice)} 元附近<br><b>停損／風險：</b>${esc(s.risk)}<br><b>什麼情況不買：</b>${esc(s.noBuy)}</div></button>`).join('')||'<p>今天沒有符合嚴格條件的平民股，寧缺勿濫。</p>';
+    $('board').innerHTML=b.categories.map(c=>`<div class="cat"><h3>${esc(c.title)}</h3><p>${esc(c.desc)}</p>${c.items.map(s=>`<button class="pick" onclick="analyze('${esc(s.code)}',true)"><b>${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.close)} 元</span><div>${pct(s.changePct)}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・體質 ${s.score}</div><div class="reason">${esc(s.reason)}</div></button>`).join('')||'<p>目前沒有符合條件的股票</p>'}</div>`).join('');
+    const first=(b.daily3||[])[0]||b.categories.flatMap(c=>c.items)[0];if(first)await analyze(first.code,false);
   }catch(e){$('status').textContent='資料讀取失敗：'+e.message;$('analysis').textContent='公開資料暫時抓不到，請稍後重新整理。系統不會用假資料冒充。'}
 }
 async function analyze(code,scroll=true){
@@ -80,17 +58,16 @@ async function analyze(code,scroll=true){
     <h3>情境推演</h3><p><b>好：</b>${esc(a.scenarios.bull)}<br><b>中：</b>${esc(a.scenarios.base)}<br><b>壞：</b>${esc(a.scenarios.bear)}</p>
     ${warnings?.length?`<p>資料提醒：${esc(warnings.join('；'))}</p>`:''}<p>${esc(a.disclaimer)}</p>`;
     if(scroll)$('detail').scrollIntoView({behavior:'smooth'});
-  }catch(e){if(e.locked){$('analysis').innerHTML='<h3>🔒 深度分析為付費內容</h3><p>訂閱 US$11/月解鎖全部，或輸入已付費解鎖碼。免費可看每日推薦第1支完整分析。不是買賣建議、不保證獲利。</p><button onclick="showPaywall()">去訂閱／解鎖</button>';if(scroll)$('detail').scrollIntoView({behavior:'smooth'})}else $('analysis').textContent='分析失敗：'+e.message}
+  }catch(e){$('analysis').textContent='分析失敗：'+e.message}
 }
 async function search(){
   const q=$('q').value.trim();if(!q)return;
   try{const {items}=await api('/api/search?q='+encodeURIComponent(q));
-    if(items.length===1){if(items[0].locked)return showPaywall();return analyze(items[0].code)}
-    $('results').innerHTML=items.length?items.map(s=>s.locked?`<button class="result locked" onclick="showPaywall()">${esc(s.code)} ${esc(s.name)}・${esc(s.market)}・🔒 深度分析付費解鎖</button>`:`<button class="result" onclick="analyze('${esc(s.code)}',true)">${esc(s.code)} ${esc(s.name)}・${esc(s.market)}・${fmt(s.close)} 元</button>`).join(''):'<p>找不到，請確認代號或名稱。</p>';
+    $('results').innerHTML=items.length?items.map(s=>`<button class="result" onclick="analyze('${esc(s.code)}',true)">${esc(s.code)} ${esc(s.name)}・${esc(s.market)}・${fmt(s.close)} 元</button>`).join(''):'<p>找不到，請確認代號或名稱。</p>';
   }catch(e){$('results').textContent='搜尋失敗：'+e.message}
 }
 $('registerBtn').onclick=register;$('loginBtn').onclick=login;$('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('go').onclick=search;$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
-$('unlockBtn').onclick=tryUnlock;$('unlockCode').addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()});window.analyze=analyze;if(renderAuth()){loadPaywall();loadBoard()}
+window.analyze=analyze;if(renderAuth()){loadBoard()}
 // 站長後台
 const adminCodeStored=()=>sessionStorage.getItem('stockAdminCode')||'';
 async function adminApi(path,opts={}){
