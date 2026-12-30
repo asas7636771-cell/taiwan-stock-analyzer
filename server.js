@@ -109,6 +109,27 @@ function analyze(s,realtime=null){
     disclaimer:'公開資料整理，不是買賣建議、不保證獲利。'};
 }
 function publicStock(s){const{...x}=s;return x}
+function dailyPicks(pool){
+  const cand=pool.filter(s=>(s.volume||0)>=500000&&s.pe>0&&s.pe<=30&&(s.revYoY==null||s.revYoY>-5)&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
+  const ranked=cand.map(s=>{const d=score(s);const composite=Math.round(d.growth*.35+d.valuation*.3+d.trend*.2+d.liquidity*.15);
+    const reasons=[];
+    if(s.revYoY>=10)reasons.push(`月營收年增 ${round(s.revYoY,1)}%`);
+    if(s.revCumYoY>=10)reasons.push(`累計營收年增 ${round(s.revCumYoY,1)}%`);
+    if(s.yield>=3.5)reasons.push(`殖利率 ${round(s.yield,2)}%`);
+    if(s.pe<=15)reasons.push(`本益比 ${round(s.pe,1)} 倍不貴`);
+    if(s.changePct>0&&s.closePos>=60)reasons.push(`趨勢向上、收盤位置 ${s.closePos}%`);
+    if(!reasons.length)reasons.push(`綜合分數 ${composite}，成長、估值與量能相對均衡`);
+    const watchPrice=round(Math.min(s.close*0.98,(s.low||s.close)*1.01));
+    const stopLoss=round(Math.max(s.close*0.92,(s.low||s.close)*0.97));
+    return{...publicStock(s),composite,whyProfit:`有賺頭潛力來自：${reasons.join('、')}。營收或配息提供基本面支撐，估值未過熱時，市場比較有機會給評價上修；這是潛力，不是保證賺。`,
+      watchPrice,stopLoss,risk:`跌破停損參考 ${stopLoss} 元或放量跌破今日低點 ${s.low??'—'} 元，代表短線轉弱，先停損或減碼，不要攤平硬凹。`,
+      noBuy:`不買情況：開盤直接跳漲超過 5%、月營收轉衰退、本益比衝上 30 倍以上，或大盤重挫時，先等回檔到觀察價附近再研究。`}});
+  ranked.sort((a,b)=>b.composite-a.composite);
+  const out=[],industries=new Set();
+  for(const s of ranked){if(out.length>=3)break;if(s.industry&&industries.has(s.industry)&&ranked.length>10)continue;out.push(s);if(s.industry)industries.add(s.industry)}
+  for(const s of ranked){if(out.length>=3)break;if(!out.some(x=>x.code===s.code))out.push(s)}
+  return out;
+}
 function board(data){
   const pool=data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000);
   const used=new Set();
@@ -119,7 +140,7 @@ function board(data){
     {key:'cheap',title:'價格便宜',desc:'本益比與股價淨值比低，先看容錯空間',items:pick(s=>(s.pe>0&&s.pe<18&&s.pb!=null)?(18-s.pe)*2+(2-s.pb)*8+(s.yield||0):null,s=>`本益比 ${round(s.pe,1)} 倍、股價淨值比 ${round(s.pb,2)} 倍，評價不高，錯了也比較有緩衝。`)},
     {key:'trend',title:'趨勢最強',desc:'今日漲幅、收盤位置與成交量一起看',items:pick(s=>(s.changePct!=null&&s.changePct>0)?s.changePct*10+(s.closePos||0)*0.3+Math.log10(s.volume||1)*5:null,s=>`今日漲 ${round(s.changePct,2)}%、收盤位置 ${s.closePos??'—'}%，買盤態度積極；追高前先看壓力位。`)},
   ];
-  return{categories:cats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
+  return{daily3:dailyPicks(pool),categories:cats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
     rule:'只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買。'};
 }
 async function misStock(code){
