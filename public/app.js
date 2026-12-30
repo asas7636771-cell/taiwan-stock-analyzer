@@ -142,3 +142,24 @@ $('refreshCodesBtn').onclick=()=>loadAdminCodes().catch(e=>$('adminMsg').textCon
 $('adminLogoutBtn').onclick=()=>{sessionStorage.removeItem('stockAdminCode');$('adminTools').hidden=true;$('adminLoginBox').hidden=false;showPage(false)};
 if(adminCodeStored()){$('adminLoginBox').hidden=true;$('adminTools').hidden=false}
 
+
+/* PWA：下載至桌面（安卓安裝 App） */
+let deferredInstallPrompt=null;
+const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
+function renderInstall(){
+  const btn=$('installBtn'),hint=$('installHint'),steps=$('installSteps');if(!btn)return;
+  if(isStandalone()){btn.textContent='✅ 已安裝，正在用 App 開啟';btn.disabled=true;if(hint)hint.textContent='你現在就是從桌面圖示開啟的，全螢幕 App 模式。';if(steps)steps.hidden=true;return}
+  btn.disabled=false;btn.textContent='📲 下載至桌面（安裝 App）';
+}
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstallPrompt=e;renderInstall()});
+window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;renderInstall();const h=$('installHint');if(h)h.textContent='✅ 安裝完成！回到手機桌面點「平民股選」圖示開啟。'});
+if($('installBtn'))$('installBtn').onclick=async()=>{
+  if(isStandalone())return;
+  if(deferredInstallPrompt){deferredInstallPrompt.prompt();const choice=await deferredInstallPrompt.userChoice.catch(()=>null);deferredInstallPrompt=null;
+    if(choice&&choice.outcome==='accepted'){$('installHint').textContent='✅ 正在安裝，等幾秒後回桌面看「平民股選」圖示。'}
+    else{$('installSteps').hidden=false;$('installHint').textContent='沒關係，照下面步驟也可以安裝到桌面。'}
+    return}
+  $('installSteps').hidden=false;$('installSteps').scrollIntoView({behavior:'smooth',block:'nearest'});
+};
+renderInstall();
+if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})}
