@@ -41,10 +41,15 @@ async function renderBoard(b,offlineNote=''){
 }
 
 function newsItemHTML(n){const badge=n.impact==='偏利多'?'newsgood':n.impact==='偏利空'?'newsbad':'newsneu';
+  const stocks=n.affectedStocks||[];
+  const stockHTML=stocks.length
+    ?`<div class="stockchips">${stocks.map(s=>`<button type="button" class="stockchip" title="${esc(s.reason||'')}" onclick="analyze('${esc(s.code)}',true)">${s.matchType==='direct'?'📌':'🏭'} ${esc(s.code)} ${esc(s.name)}${s.close!=null?' '+fmt(s.close)+'元':''} ${pct(s.changePct)}</button>`).join('')}</div>
+      <div class="hint">${esc(n.affectedNote||'點股票看詳細。')}<br>${stocks.map(s=>`${esc(s.code)} ${esc(s.name)}：${esc(s.reason||'未知')}`).join('<br>')}</div>`
+    :`<div class="unknownbox">❓ ${esc(n.affectedNote||'影響股票：未知（查不到明確對應，不亂列）')}</div>`;
   return `<article class="newsitem"><span class="newsbadge ${badge}">${esc(n.impact)}</span> <a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><b>${esc(n.title)}</b></a>
   <div class="hint">${esc(n.source)}｜${esc(n.publishedTaipei||'未知')}（台北）</div>
   ${n.summary?`<p>${esc(n.summary)}</p>`:''}
-  <div class="reason"><b>影響產業：</b>${esc((n.industries||['影響產業未知']).join('、'))}<br><b>為什麼：</b>${esc(n.why||'未知')}</div></article>`}
+  <div class="reason"><b>影響產業：</b>${esc((n.industries||['影響產業未知']).join('、'))}<br><b>為什麼：</b>${esc(n.why||'未知')}<br><b>影響哪幾張股票（點看詳細）：</b></div>${stockHTML}</article>`}
 function renderNews(n,offlineNote=''){
   const col=(title,items)=>`<div class="cat"><h3>${title}</h3>${items&&items.length?items.map(newsItemHTML).join(''):'<p>目前查不到新聞，標未知，不編造。請稍後重新整理。</p>'}</div>`;
   $('newsBox').innerHTML=col('🇹🇼 每日新聞（台灣）',n.domestic)+col('🌍 每日外國新聞',n.foreign);
