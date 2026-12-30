@@ -4,6 +4,7 @@ const PORT=process.env.PORT||3000;
 const POLAR_CHECKOUT_URL=(process.env.POLAR_CHECKOUT_URL||'').trim()||null;
 const UNLOCK_CODE=(process.env.UNLOCK_CODE||'').trim()||null;
 const ADMIN_CODE=(process.env.ADMIN_CODE||'').trim()||UNLOCK_CODE;
+const OWNER_EMAIL=((process.env.OWNER_EMAIL||'asas7636771@gmail.com').trim().toLowerCase())||null;
 const DATA_FILE=process.env.DATA_FILE||path.join(__dirname,'data.json');
 let adminData={codes:[]};
 try{if(fs.existsSync(DATA_FILE)){const j=JSON.parse(fs.readFileSync(DATA_FILE,'utf8'));if(j&&Array.isArray(j.codes))adminData=j}}catch(e){console.error('data.json 讀取失敗，從空清單開始：'+e.message)}
@@ -16,7 +17,9 @@ function publicCodeRecord(c){return{id:c.id,email:c.email,code:c.code,reusable:!
 function genMemberCode(){const chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789';const seg=()=>Array.from({length:4},()=>chars[crypto.randomInt(chars.length)]).join('');let code;do{code=seg()+'-'+seg()+'-'+seg()}while(findCodeRecord(code));return code}
 async function readJSONBody(req){let body='';for await(const chunk of req){body+=chunk;if(body.length>8192)break}try{return JSON.parse(body||'{}')}catch(e){return{}}}
 const PRICE='US$11/月';
+function isOwner(req,u){const e=String(req.headers['x-user-email']||u.searchParams.get('owner')||u.searchParams.get('email')||'').trim().toLowerCase();return !!OWNER_EMAIL&&!!e&&e===OWNER_EMAIL}
 function isUnlocked(req,u){
+  if(isOwner(req,u))return true;
   const code=req.headers['x-unlock-code']?String(req.headers['x-unlock-code']).trim():'';
   if(code&&UNLOCK_CODE&&safeEq(code,UNLOCK_CODE))return true;
   if(code&&findTokenRecord(code))return true;
@@ -160,7 +163,7 @@ function dailyPicks(pool){
   return out;
 }
 function poolFor(data){return data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000)}
-function board(data,unlocked=false){
+function board(data,unlocked=false,owner=false){
   const pool=poolFor(data);
   const used=new Set();
   const pick=(fn,reason)=>pool.filter(s=>!used.has(s.code)).map(s=>[fn(s),s]).filter(([v])=>v!=null&&Number.isFinite(v)).sort((a,b)=>b[0]-a[0]).slice(0,3).map(([,s])=>{used.add(s.code);return{...publicStock(s),reason:reason(s)}});
@@ -173,7 +176,7 @@ function board(data,unlocked=false){
   const daily=dailyPicks(pool);
   const shownDaily=unlocked?daily:daily.map((s,i)=>i===0?{...s,locked:false,free:true}:maskPick(s,i+1));
   const shownCats=unlocked?cats:cats.map(c=>({...c,items:c.items.map((s,i)=>maskPick(s,i+1))}));
-  return{unlocked,paywall:unlocked?null:paywall(),daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
+  return{unlocked,owner:!!owner,paywall:unlocked?null:paywall(),daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,fetchedAt:data.fetchedAt,warnings:data.warnings,
     rule:'免費看每日推薦第1支完整分析；訂閱 '+PRICE+' 解鎖其餘每日2支、精選12與搜尋深度分析。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買、不保證獲利。'};
 }
 async function misStock(code){
@@ -197,7 +200,7 @@ const server=http.createServer(async(req,res)=>{
   try{
     const u=new URL(req.url,'http://x');
     if(u.pathname==='/api/health'){return sendJSON(res,{ok:true,service:'taiwan-stock-analyzer',time:new Date().toISOString(),cached:!!cache,stocks:cache?cache.stocks.length:0})}
-    if(u.pathname==='/api/config'){return sendJSON(res,{price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,unlockCodeReady:!!UNLOCK_CODE||adminData.codes.some(c=>c.active),adminReady:!!ADMIN_CODE})}
+    if(u.pathname==='/api/config'){return sendJSON(res,{price:PRICE,checkoutUrl:POLAR_CHECKOUT_URL,checkoutReady:!!POLAR_CHECKOUT_URL,unlockCodeReady:!!UNLOCK_CODE||adminData.codes.some(c=>c.active),adminReady:!!ADMIN_CODE,owner:isOwner(req,u),unlocked:isUnlocked(req,u)})}
     if(u.pathname==='/api/unlock'){
       if(req.method!=='POST')return sendJSON(res,{error:'method not allowed'},405);
       const body=await readJSONBody(req);
@@ -250,7 +253,7 @@ const server=http.createServer(async(req,res)=>{
       const data=await loadData();
       if(!data.stocks.length)return sendJSON(res,{error:'公開資料暫時抓不到，請稍後再試',warnings:data.warnings},503);
       const freeCode=(dailyPicks(poolFor(data))[0]||{}).code||null;
-      if(u.pathname==='/api/board')return sendJSON(res,board(data,unlocked));
+      if(u.pathname==='/api/board')return sendJSON(res,board(data,unlocked,isOwner(req,u)));
       if(u.pathname==='/api/search'){const q=(u.searchParams.get('q')||'').trim().toLowerCase();
         let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(s=>({...publicStock(s),locked:!unlocked&&s.code!==freeCode}));
         if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...publicStock(m),locked:!unlocked&&m.code!==freeCode}]}return sendJSON(res,{items,unlocked,paywall:unlocked?null:paywall(),warnings:data.warnings,dataDate:data.dataDate})}
