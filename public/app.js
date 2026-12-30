@@ -39,8 +39,26 @@ async function renderBoard(b,offlineNote=''){
     $('board').innerHTML=b.categories.map(c=>`<div class="cat"><h3>${esc(c.title)}</h3><p>${esc(c.desc)}</p>${c.items.map(s=>`<button class="pick" onclick="analyze('${esc(s.code)}',true)"><b>${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.intraday?.isToday?s.intraday.price:s.close)} 元</span><div>${pct(s.intraday?.isToday?s.intraday.changePct:s.changePct)}・${s.intraday?.isToday?'盤中MIS約5秒延遲':'收盤'}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・體質 ${s.score}</div><div class="reason">${esc(s.reason)}<br><b>🏛️ 點這張看這間公司制度／治理</b></div></button>`).join('')||'<p>目前沒有符合條件的股票</p>'}</div>`).join('');
     const first=(b.daily3||[])[0]||b.categories.flatMap(c=>c.items)[0];if(first)await analyze(first.code,false);
 }
+
+function newsItemHTML(n){const badge=n.impact==='偏利多'?'newsgood':n.impact==='偏利空'?'newsbad':'newsneu';
+  return `<article class="newsitem"><span class="newsbadge ${badge}">${esc(n.impact)}</span> <a href="${esc(n.link)}" target="_blank" rel="noopener noreferrer"><b>${esc(n.title)}</b></a>
+  <div class="hint">${esc(n.source)}｜${esc(n.publishedTaipei||'未知')}（台北）</div>
+  ${n.summary?`<p>${esc(n.summary)}</p>`:''}
+  <div class="reason"><b>影響產業：</b>${esc((n.industries||['影響產業未知']).join('、'))}<br><b>為什麼：</b>${esc(n.why||'未知')}</div></article>`}
+function renderNews(n,offlineNote=''){
+  const col=(title,items)=>`<div class="cat"><h3>${title}</h3>${items&&items.length?items.map(newsItemHTML).join(''):'<p>目前查不到新聞，標未知，不編造。請稍後重新整理。</p>'}</div>`;
+  $('newsBox').innerHTML=col('🇹🇼 每日新聞（台灣）',n.domestic)+col('🌍 每日外國新聞',n.foreign);
+  const s=n.summary||{};const fmtCount=c=>c?`偏利多 ${c['偏利多']||0}・偏利空 ${c['偏利空']||0}・中性 ${c['中性']||0}`:'未知';
+  $('newsNote').textContent=(offlineNote?offlineNote+' ':'')+`台灣新聞：${fmtCount(s.domestic)}｜外國新聞：${fmtCount(s.foreign)}｜抓取時間 ${n.fetchedAtTaipei||'未知'}（台北）。${n.note||''}${n.warnings&&n.warnings.length?' 來源提醒：'+n.warnings.join('；'):''}`;
+}
+async function loadNews(){
+  try{const n=await api('/api/news');saveCache('pingminLastNews',n);renderNews(n);}
+  catch(e){const c=loadCache('pingminLastNews');
+    if(c&&c.data)renderNews(c.data,'⚠️ 新聞讀取失敗，顯示上次新聞（保存於 '+c.savedAtTaipei+' 台北，不是最新新聞）。');
+    else{$('newsBox').innerHTML='<div class="cat"><h3>🇹🇼 每日新聞（台灣）</h3><p>查不到，標未知，不編造新聞。</p></div><div class="cat"><h3>🌍 每日外國新聞</h3><p>查不到，標未知，不編造新聞。</p></div>';$('newsNote').textContent='新聞讀取失敗：'+e.message;}}
+}
 async function loadBoard(){
-  try{const b=await api('/api/board');saveCache('pingminLastBoard',b);renderBoard(b);}
+  loadNews();try{const b=await api('/api/board');saveCache('pingminLastBoard',b);renderBoard(b);}
   catch(e){const c=loadCache('pingminLastBoard');
     if(c&&c.data){renderBoard(c.data,'⚠️ 離線／讀取失敗，顯示上次資料（保存於 '+c.savedAtTaipei+' 台北，資料日期 '+(c.data.dataDate||'未知')+'，不是即時行情）');}
     else{$('status').textContent='資料讀取失敗：'+e.message;$('analysis').textContent='公開資料暫時抓不到，請稍後重新整理。系統不會用假資料冒充。'}}
