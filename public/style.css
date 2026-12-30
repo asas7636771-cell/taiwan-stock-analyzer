@@ -5,3 +5,4 @@
 .adminrow{background:#121d33;border:1px solid #33466b;border-radius:14px;padding:12px;margin:10px 0;line-height:1.6}.adminrow code{font-size:18px;font-weight:900;color:#fbbf24;letter-spacing:1px}#adminPanel code{color:#fbbf24;font-weight:900}
 
 @media(max-width:640px){header{padding:14px 12px}.brand{font-size:24px;line-height:1.25}.sub{line-height:1.5}h2{line-height:1.4}.account{line-height:1.6;word-break:break-all}}
+.tabs{display:flex;gap:8px;margin-top:12px}.tab{flex:1;padding:14px;background:#18263f;color:#a9b7d0;border:1px solid #33466b}.tab.active{background:#2563eb;color:#fff;border-color:#2563eb}

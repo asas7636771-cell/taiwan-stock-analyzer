@@ -134,11 +134,11 @@ async function genMemberCode(){
     $('memberEmail').value='';await loadAdminCodes();
   }catch(e){$('adminMsg').textContent='❌ '+e.message}
 }
-$('adminToggle').onclick=()=>{const p=$('adminPanel');p.hidden=!p.hidden;if(!p.hidden)p.scrollIntoView({behavior:'smooth'})};
+function showPage(admin){$('pageAdmin').hidden=!admin;$('pageAnalysis').hidden=admin;$('tabAdmin').classList.toggle('active',admin);$('tabAnalysis').classList.toggle('active',!admin);window.scrollTo(0,0)}$('tabAnalysis').onclick=()=>showPage(false);$('tabAdmin').onclick=()=>showPage(true);
 $('adminLoginBtn').onclick=adminLogin;
 $('adminCode').addEventListener('keydown',e=>{if(e.key==='Enter')adminLogin()});
 $('genCodeBtn').onclick=genMemberCode;
 $('refreshCodesBtn').onclick=()=>loadAdminCodes().catch(e=>$('adminMsg').textContent='❌ '+e.message);
-$('adminLogoutBtn').onclick=()=>{sessionStorage.removeItem('stockAdminCode');$('adminTools').hidden=true;$('adminLoginBox').hidden=false;$('adminPanel').hidden=true};
+$('adminLogoutBtn').onclick=()=>{sessionStorage.removeItem('stockAdminCode');$('adminTools').hidden=true;$('adminLoginBox').hidden=false;showPage(false)};
 if(adminCodeStored()){$('adminLoginBox').hidden=true;$('adminTools').hidden=false}
 

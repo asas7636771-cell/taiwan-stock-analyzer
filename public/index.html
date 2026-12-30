@@ -1,9 +1,8 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>台股分析器｜三優勢三劣勢</title><meta name="description" content="免費看每日推薦第1支，訂閱解鎖全部精選與深度分析"><link rel="stylesheet" href="/style.css"></head>
 <body><header><div class="brand">📈 台股分析器</div><div class="sub">免費看每日第1支・訂閱 US$11/月看全部</div>
-<div id="accountBar" class="account"></div><div class="payrow"><button id="adminToggle" type="button">👑 站長後台</button></div><div class="search" id="searchBox" hidden><input id="q" inputmode="search" placeholder="輸入代號或名稱，例如 2330、台積電、0050"><button id="go">分析</button></div>
-<div id="results"></div><div id="status" class="status">正在掃描上市櫃公開資料…</div></header>
+<div id="accountBar" class="account"></div><nav class="tabs"><button id="tabAnalysis" class="tab active" type="button">📈 分析頁面</button><button id="tabAdmin" class="tab" type="button">👑 站長頁面</button></nav></header>
 <main>
-<section id="adminPanel" class="paywall" hidden><h2>👑 站長後台 <span class="hint">站長操作給誰會員</span></h2>
+<div id="pageAdmin" hidden><section id="adminPanel" class="paywall"><h2>👑 站長後台 <span class="hint">站長操作給誰會員</span></h2>
 <p>輸入站長碼後，可輸入對方 Email 產生專屬會員開通碼，傳給對方在付費牆「輸入解鎖碼」即可看全部；也可查看清單、停用開通碼。</p>
 <p class="hint">開通碼保存在伺服器記憶體與 data.json；Render 免費版重啟或重新部署可能遺失，正式版需接資料庫。</p>
 <div id="adminLoginBox">
@@ -16,8 +15,8 @@
 <div class="payrow"><button id="refreshCodesBtn" type="button">重新整理清單</button><button id="adminLogoutBtn" type="button">離開後台</button></div>
 <div id="adminList"></div>
 </div>
-<div id="adminMsg" class="status"></div></section>
-<section id="authGate" class="paywall"><h2>註冊後才看得到股票分析</h2>
+<div id="adminMsg" class="status"></div><p class="hint">👑 站長本人免付費：用站長 Email 註冊/登入分析頁面，自動全部開放，不用訂閱。</p></section></div>
+<div id="pageAnalysis"><div class="search" id="searchBox" hidden><input id="q" inputmode="search" placeholder="輸入代號或名稱，例如 2330、台積電、0050"><button id="go">分析</button></div><div id="results"></div><div id="status" class="status">正在掃描上市櫃公開資料…</div><section id="authGate" class="paywall"><h2>註冊後才看得到股票分析</h2>
 <p>每日推薦 3 支平民股票、三優勢三劣勢與為什麼、觀察價與停損。註冊免費看每日第1支；訂閱 US$11/月看全部。不是買賣建議、不保證獲利。</p>
 <p class="hint">目前是本機帳號：帳號只存在這台手機／瀏覽器，密碼只存雜湊、不傳送、不存明碼；換手機或清除瀏覽器資料需重新註冊。正式會員驗證之後接後端。</p>
 <div class="payrow"><input id="authEmail" type="email" placeholder="Email" autocomplete="email"></div>
@@ -34,5 +33,5 @@
 <section><h2>⭐ 每日推薦 3 支平民股票 <span class="hint">免費看第1支・10–300 元・一張 30 萬內・有賺頭潛力，不是保證賺</span></h2><div id="daily3" class="board"></div></section>
 <section><h2>今日精選 <span class="hint">付費解鎖・10–300 元・避開天價股</span></h2><div id="board" class="board"></div></section>
 <section id="detail"><h2>自動分析</h2><div id="analysis" class="card">載入中…</div></section>
-</div><footer>資料：證交所／櫃買中心公開資料與 MIS 行情。精選是值得研究，不是叫你買；不是投資建議、不保證獲利。</footer></main>
+</div></div><footer>資料：證交所／櫃買中心公開資料與 MIS 行情。精選是值得研究，不是叫你買；不是投資建議、不保證獲利。</footer></main>
 <script src="/app.js"></script></body></html>
