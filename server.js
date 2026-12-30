@@ -273,6 +273,87 @@ async function misBatch(items){
   }catch(e){for(const s of list)s.intraday={error:'MIS抓取失敗',note:'顯示收盤統計'}}
   return items;
 }
+
+// ---- 每日新聞 / 每日外國新聞（免費公開 RSS，只抓標題摘要連結，不編造）----
+const NEWS_SOURCES=[
+ {group:'domestic',source:'中央社財經',url:'https://feeds.feedburner.com/rsscna/finance'},
+ {group:'domestic',source:'自由時報財經',url:'https://news.ltn.com.tw/rss/business.xml'},
+ {group:'foreign',source:'BBC Business',url:'https://feeds.bbci.co.uk/news/business/rss.xml'},
+ {group:'foreign',source:'CNBC',url:'https://www.cnbc.com/id/100003114/device/rss/rss.html'},
+ {group:'foreign',source:'美國聯準會',url:'https://www.federalreserve.gov/feeds/press_all.xml'},
+];
+async function fetchText(url,ms=12000){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{signal:c.signal,headers:{'User-Agent':'Mozilla/5.0 TaiwanStockAnalyzer/1.0','Accept':'*/*','Accept-Language':'zh-TW,zh;q=0.9,en;q=0.8'}});
+    if(!r.ok)throw new Error('HTTP '+r.status);return await r.text();}
+  finally{clearTimeout(t)}}
+function xmlText(v){return String(v||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]+>/g,' ')
+  .replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;|&apos;/g,"'").replace(/&nbsp;/g,' ')
+  .replace(/&#(\d+);/g,(m,n)=>String.fromCodePoint(Number(n))).replace(/\s+/g,' ').trim()}
+function rssField(block,tag){const m=block.match(new RegExp('<'+tag+'(?:\\s[^>]*)?>([\\s\\S]*?)</'+tag+'>','i'));return m?xmlText(m[1]):''}
+function parseRSS(xml,meta){const items=[];const blocks=String(xml).match(/<item(?:\s[^>]*)?>[\s\S]*?<\/item>/gi)||[];
+  for(const b of blocks){const title=rssField(b,'title'),link=rssField(b,'link');
+    if(!title||!/^https?:\/\//.test(link))continue;
+    const rawDate=rssField(b,'pubDate')||rssField(b,'dc:date')||rssField(b,'date');
+    const d=rawDate?new Date(rawDate):null;const valid=d&&!isNaN(d);
+    let summary=rssField(b,'description');if(summary.length>200)summary=summary.slice(0,200)+'…';
+    items.push({group:meta.group,source:meta.source,title,link,summary:summary||null,
+      publishedAt:valid?d.toISOString():null,
+      publishedTaipei:valid?taipeiDateStr(d)+' '+taipeiTimeStr(d):'未知（來源未提供日期）'});}
+  return items}
+const NEWS_POS=['上漲','大漲','創新高','成長','獲利','營收增','訂單','擴產','降息','寬鬆','反彈','突破','看好','利多','回升','復甦','強勁','優於預期','surge','rally','gain','growth','profit','record high','beat','upgrade','rate cut','recovery','strong','rise','jump','soar'];
+const NEWS_NEG=['下跌','大跌','衰退','虧損','裁員','升息','緊縮','通膨','戰爭','衝突','關稅','制裁','風險','警告','下修','疲弱','不如預期','崩','危機','違約','疑慮','收黑','收低','走低','承壓','憂慮','concern','fears','fall','drop','decline','loss','layoff','rate hike','inflation','war','tariff','sanction','risk','warn','downgrade','weak','recession','crisis','plunge','slump'];
+const NEWS_INDUSTRIES=[
+ ['半導體/AI',['台積電','半導體','晶片','AI','人工智慧','輝達','nvidia','chip','semiconductor','tsmc']],
+ ['電子/手機供應鏈',['蘋果','iphone','手機','電子','面板','記憶體','apple','smartphone']],
+ ['金融/銀行',['銀行','金融','保險','金控','bank','financial','insurance']],
+ ['利率/債券/匯率',['聯準會','央行','利率','降息','升息','美元','匯率','債券','federal reserve','interest rate','dollar','bond','fed ']],
+ ['能源/油價',['油價','原油','能源','天然氣','oil','energy','opec']],
+ ['航運/運輸',['航運','貨櫃','航空','運價','shipping','airline']],
+ ['電動車/汽車',['電動車','汽車','特斯拉','tesla','electric vehicle','auto']],
+ ['房地產/營建',['房市','房地產','營建','房價','housing','real estate']],
+ ['生技/醫療',['生技','醫療','藥','疫苗','biotech','pharma','health']],
+ ['原物料/鋼鐵',['鋼鐵','銅價','原物料','金價','steel','copper','gold','commodity']],
+ ['觀光/消費',['觀光','旅遊','零售','消費','tourism','retail','consumer']],
+ ['地緣政治/貿易',['關稅','制裁','戰爭','衝突','貿易','tariff','sanction','war','trade']],
+];
+function analyzeNewsItem(it){
+  const text=(it.title+' '+(it.summary||'')).toLowerCase();
+  const pos=NEWS_POS.filter(k=>text.includes(k.toLowerCase()));
+  const neg=NEWS_NEG.filter(k=>text.includes(k.toLowerCase()));
+  const industries=NEWS_INDUSTRIES.filter(([,ks])=>ks.some(k=>text.includes(k.toLowerCase()))).map(([n])=>n);
+  let impact='中性',why='標題與摘要沒有明顯利多或利空關鍵字，先當中性觀察，不要自己猜方向。';
+  if(pos.length>neg.length){impact='偏利多';why='出現偏正面關鍵字（'+pos.slice(0,4).join('、')+'），可能支撐相關產業情緒；仍要看台股開盤與成交量確認。'}
+  else if(neg.length>pos.length){impact='偏利空';why='出現偏負面關鍵字（'+neg.slice(0,4).join('、')+'），相關產業短線可能承壓；仍要看台股開盤與成交量確認。'}
+  else if(pos.length&&neg.length){impact='中性';why='正負關鍵字都有（正：'+pos.slice(0,3).join('、')+'；負：'+neg.slice(0,3).join('、')+'），方向未明，先中性觀察。'}
+  return{...it,impact,industries:industries.length?industries:['影響產業未知'],why,
+    note:'關鍵字判讀，只供研究參考，不是投資建議、不保證漲跌；點標題看原文。'}}
+let newsCache=null,newsCacheAt=0,newsInflight=null;
+async function loadNews(force=false){
+  if(!force&&newsCache&&Date.now()-newsCacheAt<15*60*1000)return newsCache;
+  if(newsInflight)return newsInflight;
+  newsInflight=(async()=>{
+    const warnings=[],all=[];
+    await Promise.all(NEWS_SOURCES.map(async meta=>{
+      try{const xml=await fetchText(meta.url);const items=parseRSS(xml,meta);
+        if(!items.length)warnings.push(meta.source+'：抓到內容但沒有可解析新聞，標未知');
+        all.push(...items.slice(0,15));}
+      catch(e){warnings.push(meta.source+'：抓取失敗（'+e.message+'），該來源標未知，不編造新聞')}}));
+    const seen=new Set(),dedup=all.filter(it=>{const k=it.title.toLowerCase();if(seen.has(k))return false;seen.add(k);return true})
+      .sort((a,b)=>(b.publishedAt||'').localeCompare(a.publishedAt||'')).map(analyzeNewsItem);
+    const balanced=g=>{const per={},out=[];for(const x of dedup.filter(y=>y.group===g)){per[x.source]=(per[x.source]||0)+1;if(per[x.source]<=4)out.push(x);if(out.length>=8)break}return out};
+    const domestic=balanced('domestic'),foreign=balanced('foreign');
+    const count=arr=>({偏利多:arr.filter(x=>x.impact==='偏利多').length,偏利空:arr.filter(x=>x.impact==='偏利空').length,中性:arr.filter(x=>x.impact==='中性').length});
+    const result={ok:domestic.length+foreign.length>0,domestic,foreign,
+      summary:{domestic:count(domestic),foreign:count(foreign)},
+      fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),warnings,
+      sources:NEWS_SOURCES.map(x=>x.source),
+      note:'新聞來自免費公開 RSS，只顯示標題、摘要、來源與日期；影響判讀是關鍵字分析對台股的可能影響，不是投資建議、不保證漲跌。查不到就標未知，不編造新聞。'};
+    if(result.ok){newsCache=result;newsCacheAt=Date.now()}
+    return result;
+  })().finally(()=>{newsInflight=null});
+  return newsInflight;
+}
+
 function sendJSON(res,obj,status=200){const b=JSON.stringify(obj);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(b)}
 const MIME={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
 const server=http.createServer(async(req,res)=>{
@@ -327,6 +408,7 @@ const server=http.createServer(async(req,res)=>{
       }
       return sendJSON(res,{error:'unknown admin api'},404);
     }
+    if(u.pathname==='/api/news'){const n=await loadNews();return sendJSON(res,n,n.ok?200:503)}
     if(u.pathname.startsWith('/api/')){
       const unlocked=isUnlocked(req,u);
       const data=await loadData();
