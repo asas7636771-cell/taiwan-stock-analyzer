@@ -1,1 +1,1 @@
-{"description":"台股分析器：今日精選、三優勢三劣勢與為什麼","engines":{"node":">=18"},"main":"server.js","name":"taiwan-stock-analyzer","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
+{"description":"平民股選：今日精選、三優勢三劣勢與為什麼","engines":{"node":">=18"},"main":"server.js","name":"taiwan-stock-analyzer","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
