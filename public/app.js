@@ -6,8 +6,9 @@ function pct(v){if(v==null)return'—';return `<span class="${v>=0?'up':'down'}"
 async function loadBoard(){
   try{const b=await api('/api/board');
     $('status').textContent=`已掃描 ${b.screened} 檔符合價格與量能條件，精選 ${b.total} 支｜資料日期 ${b.dataDate||'—'}｜${b.rule}`+(b.warnings?.length?'｜注意：'+b.warnings.join('；'):'');
+    $('daily3').innerHTML=(b.daily3||[]).map((s,i)=>`<button class="pick daily" onclick="analyze('${esc(s.code)}',true)"><b>${i+1}. ${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.close)} 元</span><div>${pct(s.changePct)}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・綜合 ${s.composite}</div><div class="reason"><b>為什麼有賺頭潛力：</b>${esc(s.whyProfit)}<br><b>買入觀察價：</b>${fmt(s.watchPrice)} 元附近<br><b>停損／風險：</b>${esc(s.risk)}<br><b>什麼情況不買：</b>${esc(s.noBuy)}</div></button>`).join('')||'<p>今天沒有符合嚴格條件的平民股，寧缺勿濫。</p>';
     $('board').innerHTML=b.categories.map(c=>`<div class="cat"><h3>${esc(c.title)}</h3><p>${esc(c.desc)}</p>${c.items.map(s=>`<button class="pick" onclick="analyze('${esc(s.code)}',true)"><b>${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.close)} 元</span><div>${pct(s.changePct)}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・體質 ${s.score}</div><div class="reason">${esc(s.reason)}</div></button>`).join('')||'<p>目前沒有符合條件的股票</p>'}</div>`).join('');
-    const first=b.categories.flatMap(c=>c.items)[0];if(first)await analyze(first.code,false);
+    const first=(b.daily3||[])[0]||b.categories.flatMap(c=>c.items)[0];if(first)await analyze(first.code,false);
   }catch(e){$('status').textContent='資料讀取失敗：'+e.message;$('analysis').textContent='公開資料暫時抓不到，請稍後重新整理。系統不會用假資料冒充。'}
 }
 async function analyze(code,scroll=true){
