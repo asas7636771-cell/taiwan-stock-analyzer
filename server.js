@@ -316,30 +316,108 @@ const NEWS_INDUSTRIES=[
  ['觀光/消費',['觀光','旅遊','零售','消費','tourism','retail','consumer']],
  ['地緣政治/貿易',['關稅','制裁','戰爭','衝突','貿易','tariff','sanction','war','trade']],
 ];
-function analyzeNewsItem(it){
+// 新聞主題 -> 台股產業別（證交所/櫃買「產業別」欄位子字串）。只列明確對應的產業，
+// 泛稱（如只寫「電子」「原物料」「地緣政治」）不硬對應，避免亂列股票。
+const NEWS_STOCK_CATEGORIES=[
+ ['半導體',/台積電|tsmc|半導體|晶片|記憶體|semiconductor|\bchip\b|\bdram\b|\bnand\b/,['半導體業']],
+ ['AI/伺服器供應鏈',/人工智慧|輝達|nvidia|\bai\b/,['半導體業','電腦及週邊設備業']],
+ ['光電/面板',/面板|光電|\bdisplay\b/,['光電業']],
+ ['手機供應鏈',/蘋果|iphone|手機|smartphone/,['電子零組件業','光電業','電腦及週邊設備業']],
+ ['金融',/銀行|金控|保險|金融|\bbank\b|financial|insurance/,[['金融保險業','金融業']]],
+ ['利率敏感（金融）',/聯準會|央行|利率|降息|升息|federal reserve|interest rate|rate cut|rate hike/,['金融保險業']],
+ ['能源/油電燃氣',/油價|原油|天然氣|\boil\b|\bopec\b/,['油電燃氣業']],
+ ['航運/航空',/航運|貨櫃|航空|運價|shipping|airline/,['航運業']],
+ ['汽車/電動車',/電動車|汽車|特斯拉|tesla|electric vehicle/,['汽車工業']],
+ ['營建/房地產',/房市|房地產|營建|房價|housing|real estate/,['建材營造']],
+ ['生技醫療',/生技|醫療|疫苗|新藥|藥廠|製藥|biotech|pharma/,['生技醫療業']],
+ ['鋼鐵',/鋼鐵|\bsteel\b/,['鋼鐵工業']],
+ ['水泥',/水泥|\bcement\b/,['水泥工業']],
+ ['塑膠',/塑膠|\bplastic\b/,['塑膠工業']],
+ ['觀光餐旅',/觀光|旅遊|餐旅|tourism|\btravel\b/,['觀光餐旅']],
+ ['貿易百貨/零售消費',/零售|百貨|消費|retail|consumer/,['貿易百貨']],
+ ['食品',/食品|\bfood\b/,['食品工業']],
+ ['紡織',/紡織|textile/,['紡織纖維']],
+ ['造紙',/造紙|\bpaper\b/,['造紙工業']],
+ ['橡膠/輪胎',/橡膠|輪胎|\brubber\b/,['橡膠工業']],
+ ['電器電纜',/電纜|電線/,['電器電纜']],
+ ['化學',/化工|化學|chemical/,['化學工業']],
+ ['通信網路/電信',/通信|電信|\b5g\b|telecom/,['通信網路業']],
+ ['資訊服務/軟體雲端',/軟體|資訊服務|雲端|software|\bcloud\b/,['資訊服務業','數位雲端']],
+ ['綠能環保',/綠能|太陽能|風電|再生能源|renewable|solar/,['綠能環保']],
+ ['電機機械',/電機|馬達|機械設備/,['電機機械']],
+];
+// 外國新聞常用英文名 -> 台股代號（只列確定對應者，代號不在股票池就不列）
+const NEWS_COMPANY_ALIASES={'2330':['tsmc'],'2317':['foxconn'],'2454':['mediatek'],'2382':['quanta computer'],'3231':['wistron'],'2357':['asustek'],'2303':['united microelectronics'],'3711':['ase technology'],'2412':['chunghwa telecom'],'2603':['evergreen marine'],'2615':['wan hai'],'2618':['eva air'],'2610':['china airlines'],'2002':['china steel'],'1301':['formosa plastics'],'2881':['fubon'],'2882':['cathay financial'],'2891':['ctbc'],'2376':['gigabyte'],'3034':['novatek'],'2356':['inventec'],'2301':['lite-on']};
+// 公司名本身是常見詞彙，單獨出現不能確定指該公司，不用公司名比對（仍可用產業代表）
+const NEWS_GENERIC_NAMES=new Set(['幸福','新興','東方','全國','國際','開發','建設','其他','綜合','第一','三商','宏遠','長榮航','華航']);
+function cleanCompanyName(name){return String(name||'').replace(/[\s*＊]/g,'').replace(/-KY$/i,'').replace(/-創$/,'')}
+function affectedStocksForNews(it,stocks){
+  if(!stocks||!stocks.length)return{affectedStocks:[],affectedNote:'影響股票：未知（全台股票池資料未載入，無法比對，不亂列）'};
+  const raw=it.title+' '+(it.summary||'');const text=raw.toLowerCase();
+  const direct=[];
+  for(const s of stocks){
+    const name=cleanCompanyName(s.name);
+    let reason=null;
+    const nameHit=name.length>=2&&!NEWS_GENERIC_NAMES.has(name)&&(/^[A-Za-z0-9]+$/.test(name)?new RegExp('\\b'+name.toLowerCase()+'\\b').test(text):text.includes(name.toLowerCase()));
+    if(nameHit)reason='新聞直接提到「'+s.name+'」';
+    else{const alias=(NEWS_COMPANY_ALIASES[s.code]||[]).find(a=>new RegExp('\\b'+a.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b').test(text));if(alias)reason='新聞提到英文名「'+alias+'」，對應這間公司'}
+    if(reason)direct.push({s,reason,matchType:'direct',specificity:name.length});
+  }
+  direct.sort((a,b)=>b.specificity-a.specificity||(b.s.value||0)-(a.s.value||0));
+  const chosen=new Map();
+  for(const d of direct.slice(0,8))chosen.set(d.s.code,d);
+  // 產業代表股：相關產業別中規模較大（實收資本額）、成交量達門檻、非異常值者，輪流取各產業避免只列同一類
+  const categories=NEWS_STOCK_CATEGORIES.filter(([,re])=>re.test(text));
+  const perCategory=categories.flatMap(([label,,industryKeys])=>industryKeys.map(entry=>{
+    const keys=Array.isArray(entry)?entry:[entry];
+    return{label,
+    items:stocks.filter(s=>!chosen.has(s.code)&&!s.isETF&&/^\d{4}$/.test(s.code)&&s.industry&&keys.some(k=>s.industry.includes(k))
+      &&(s.volume||0)>=300000&&(s.value||0)>0&&!isAnomalous(s))
+      .sort((a,b)=>((b.profile&&b.profile.capital)||0)-((a.profile&&a.profile.capital)||0)||(b.value||0)-(a.value||0))};
+  })).filter(c=>c.items.length);
+  let round=0;
+  while(chosen.size<6&&perCategory.some(c=>round<c.items.length)){
+    for(const c of perCategory){
+      if(chosen.size>=6)break;
+      const s=c.items[round];if(!s||chosen.has(s.code))continue;
+      chosen.set(s.code,{s,matchType:'industry',reason:'產業別「'+s.industry+'」與新聞主題「'+c.label+'」相關（該產業規模較大、成交量達門檻的代表股）'});
+    }
+    round++;
+  }
+  const affectedStocks=[...chosen.values()].map(({s,reason,matchType})=>({code:s.code,name:s.name,market:s.market,industry:s.industry||null,close:s.close??null,changePct:s.changePct??null,matchType,reason}));
+  if(!affectedStocks.length)return{affectedStocks,affectedNote:'影響股票：未知（新聞未提到明確公司，產業對應也不明確，不亂列）'};
+  return{affectedStocks,affectedNote:'影響股票依「新聞直接提到公司」優先，其餘為相關產業代表股（規模較大、成交量達門檻者）；只是可能受影響，不代表一定漲跌。點股票看詳細（制度／責任制／行情／優勢劣勢）。'};
+}
+function newsKeywordHit(text,k){const key=k.trim().toLowerCase();if(/^[a-z0-9 ]+$/.test(key))return new RegExp('\\b'+key.replace(/ /g,'\\s+')+'\\b').test(text);return text.includes(key)}
+function analyzeNewsItem(it,stocks){
   const text=(it.title+' '+(it.summary||'')).toLowerCase();
-  const pos=NEWS_POS.filter(k=>text.includes(k.toLowerCase()));
-  const neg=NEWS_NEG.filter(k=>text.includes(k.toLowerCase()));
-  const industries=NEWS_INDUSTRIES.filter(([,ks])=>ks.some(k=>text.includes(k.toLowerCase()))).map(([n])=>n);
+  const pos=NEWS_POS.filter(k=>newsKeywordHit(text,k));
+  const neg=NEWS_NEG.filter(k=>newsKeywordHit(text,k));
+  const industries=NEWS_INDUSTRIES.filter(([,ks])=>ks.some(k=>newsKeywordHit(text,k))).map(([n])=>n);
   let impact='中性',why='標題與摘要沒有明顯利多或利空關鍵字，先當中性觀察，不要自己猜方向。';
   if(pos.length>neg.length){impact='偏利多';why='出現偏正面關鍵字（'+pos.slice(0,4).join('、')+'），可能支撐相關產業情緒；仍要看台股開盤與成交量確認。'}
   else if(neg.length>pos.length){impact='偏利空';why='出現偏負面關鍵字（'+neg.slice(0,4).join('、')+'），相關產業短線可能承壓；仍要看台股開盤與成交量確認。'}
   else if(pos.length&&neg.length){impact='中性';why='正負關鍵字都有（正：'+pos.slice(0,3).join('、')+'；負：'+neg.slice(0,3).join('、')+'），方向未明，先中性觀察。'}
-  return{...it,impact,industries:industries.length?industries:['影響產業未知'],why,
-    note:'關鍵字判讀，只供研究參考，不是投資建議、不保證漲跌；點標題看原文。'}}
+  const affected=affectedStocksForNews(it,stocks);
+  return{...it,impact,industries:industries.length?industries:['影響產業未知'],why,...affected,
+    note:'關鍵字判讀，只供研究參考，不是投資建議、不保證漲跌；點標題看原文，點影響股票看該股詳細。'}}
 let newsCache=null,newsCacheAt=0,newsInflight=null;
 async function loadNews(force=false){
   if(!force&&newsCache&&Date.now()-newsCacheAt<15*60*1000)return newsCache;
   if(newsInflight)return newsInflight;
   newsInflight=(async()=>{
     const warnings=[],all=[];
+    let stocks=[],stockDataDate=null;
+    try{const data=await loadData();stocks=data.stocks||[];stockDataDate=data.dataDate||null;
+      if(!stocks.length)warnings.push('全台股票池未載入，每則新聞影響股票標未知，不亂列')}
+    catch(e){warnings.push('全台股票池載入失敗（'+e.message+'），每則新聞影響股票標未知，不亂列')}
     await Promise.all(NEWS_SOURCES.map(async meta=>{
       try{const xml=await fetchText(meta.url);const items=parseRSS(xml,meta);
         if(!items.length)warnings.push(meta.source+'：抓到內容但沒有可解析新聞，標未知');
         all.push(...items.slice(0,15));}
       catch(e){warnings.push(meta.source+'：抓取失敗（'+e.message+'），該來源標未知，不編造新聞')}}));
     const seen=new Set(),dedup=all.filter(it=>{const k=it.title.toLowerCase();if(seen.has(k))return false;seen.add(k);return true})
-      .sort((a,b)=>(b.publishedAt||'').localeCompare(a.publishedAt||'')).map(analyzeNewsItem);
+      .sort((a,b)=>(b.publishedAt||'').localeCompare(a.publishedAt||'')).map(it=>analyzeNewsItem(it,stocks));
     const balanced=g=>{const per={},out=[];for(const x of dedup.filter(y=>y.group===g)){per[x.source]=(per[x.source]||0)+1;if(per[x.source]<=4)out.push(x);if(out.length>=8)break}return out};
     const domestic=balanced('domestic'),foreign=balanced('foreign');
     const count=arr=>({偏利多:arr.filter(x=>x.impact==='偏利多').length,偏利空:arr.filter(x=>x.impact==='偏利空').length,中性:arr.filter(x=>x.impact==='中性').length});
@@ -347,8 +425,9 @@ async function loadNews(force=false){
       summary:{domestic:count(domestic),foreign:count(foreign)},
       fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),warnings,
       sources:NEWS_SOURCES.map(x=>x.source),
-      note:'新聞來自免費公開 RSS，只顯示標題、摘要、來源與日期；影響判讀是關鍵字分析對台股的可能影響，不是投資建議、不保證漲跌。查不到就標未知，不編造新聞。'};
-    if(result.ok){newsCache=result;newsCacheAt=Date.now()}
+      stockPool:{total:stocks.length,dataDate:stockDataDate},
+      note:'新聞來自免費公開 RSS，只顯示標題、摘要、來源與日期；每則列影響股票（新聞直接提到公司優先，其餘為相關產業代表股，點股票看詳細），查不到明確對應標未知、不亂列。影響判讀是關鍵字分析對台股的可能影響，不是投資建議、不保證漲跌。查不到就標未知，不編造新聞。'};
+    if(result.ok&&stocks.length){newsCache=result;newsCacheAt=Date.now()}
     return result;
   })().finally(()=>{newsInflight=null});
   return newsInflight;
