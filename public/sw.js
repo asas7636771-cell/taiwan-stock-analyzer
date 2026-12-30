@@ -1,5 +1,5 @@
 /* 平民股選 PWA service worker：只快取 App 外殼，股票 API 永遠走網路，不用舊資料冒充即時。 */
-const CACHE = 'pingmin-guxuan-v1';
+const CACHE = 'pingmin-guxuan-v2';
 const SHELL = ['/', '/index.html', '/style.css', '/app.js', '/manifest.webmanifest',
   '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', '/offline.html'];
 
