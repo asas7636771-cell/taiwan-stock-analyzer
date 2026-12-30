@@ -1,9 +1,16 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>台股分析器｜三優勢三劣勢</title><meta name="description" content="打開直接看今日精選、三個優勢、三個劣勢與為什麼"><link rel="stylesheet" href="/style.css"></head>
-<body><header><div class="brand">📈 台股分析器</div><div class="sub">打開直接看答案：今日精選・三優勢・三劣勢・為什麼</div>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>台股分析器｜三優勢三劣勢</title><meta name="description" content="免費看每日推薦第1支，訂閱解鎖全部精選與深度分析"><link rel="stylesheet" href="/style.css"></head>
+<body><header><div class="brand">📈 台股分析器</div><div class="sub">免費看每日第1支・訂閱 US$11/月看全部</div>
 <div class="search"><input id="q" inputmode="search" placeholder="輸入代號或名稱，例如 2330、台積電、0050"><button id="go">分析</button></div>
 <div id="results"></div><div id="status" class="status">正在掃描上市櫃公開資料…</div></header>
-<main><section><h2>⭐ 每日推薦 3 支平民股票 <span class="hint">10–300 元・一張 30 萬內・有賺頭潛力，不是保證賺</span></h2><div id="daily3" class="board"></div></section>
-<section><h2>今日精選 <span class="hint">10–300 元・避開天價股</span></h2><div id="board" class="board"></div></section>
+<main>
+<section id="paywall" class="paywall"><h2>🔓 訂閱解鎖全部 <span class="hint">US$11/月</span></h2>
+<p>免費：每日推薦第1支完整分析。付費：其餘每日2支、精選12、搜尋任一股票深度分析（三優勢、三劣勢、為什麼、觀察價與停損）。不是買賣建議、不保證獲利。</p>
+<div id="payState"></div>
+<div class="payrow"><span id="subscribeBox"></span></div>
+<div class="payrow"><input id="unlockCode" placeholder="已付費？輸入解鎖碼" autocomplete="off"><button id="unlockBtn">解鎖</button></div>
+<div id="unlockMsg" class="status"></div></section>
+<section><h2>⭐ 每日推薦 3 支平民股票 <span class="hint">免費看第1支・10–300 元・一張 30 萬內・有賺頭潛力，不是保證賺</span></h2><div id="daily3" class="board"></div></section>
+<section><h2>今日精選 <span class="hint">付費解鎖・10–300 元・避開天價股</span></h2><div id="board" class="board"></div></section>
 <section id="detail"><h2>自動分析</h2><div id="analysis" class="card">載入中…</div></section>
 <footer>資料：證交所／櫃買中心公開資料與 MIS 行情。精選是值得研究，不是叫你買；不是投資建議、不保證獲利。</footer></main>
 <script src="/app.js"></script></body></html>
