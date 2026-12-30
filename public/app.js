@@ -47,7 +47,7 @@ async function tryUnlock(){
   const code=$('unlockCode').value.trim();if(!code)return;
   try{const r=await fetch('/api/unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
     const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'解鎖失敗');
-    localStorage.setItem('stockUnlockCode',code);localStorage.setItem('stockPaid','1');
+    localStorage.setItem('stockUnlockCode',j.token||code);localStorage.setItem('stockPaid','1');
     $('unlockMsg').textContent='✅ 解鎖成功，重新載入全部內容…';await loadPaywall();await loadBoard();
   }catch(e){$('unlockMsg').textContent='❌ '+e.message}
 }
@@ -90,3 +90,54 @@ async function search(){
 }
 $('registerBtn').onclick=register;$('loginBtn').onclick=login;$('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('go').onclick=search;$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
 $('unlockBtn').onclick=tryUnlock;$('unlockCode').addEventListener('keydown',e=>{if(e.key==='Enter')tryUnlock()});window.analyze=analyze;if(renderAuth()){loadPaywall();loadBoard()}
+// 站長後台
+const adminCodeStored=()=>sessionStorage.getItem('stockAdminCode')||'';
+async function adminApi(path,opts={}){
+  const r=await fetch(path,{...opts,headers:{'Content-Type':'application/json','x-admin-code':adminCodeStored(),...(opts.headers||{})}});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok||j.ok===false)throw new Error(j.error||'後台操作失敗');
+  return j;
+}
+function renderAdminList(codes){
+  $('adminList').innerHTML=codes.length?codes.map(c=>`<div class="adminrow">
+    <div><b>${esc(c.email)}</b> <span class="hint">${c.reusable?'可重用':'一次性'}・${c.active?'✅ 啟用中':'⛔ 已停用'}${c.used?'・已使用 '+c.usedCount+' 次':'・尚未使用'}</span><br>
+    <code>${esc(c.code)}</code> <span class="hint">建立 ${esc((c.createdAt||'').slice(0,16).replace('T',' '))}</span></div>
+    <div class="payrow"><button type="button" onclick="copyMemberCode('${esc(c.code)}')">複製</button>
+    ${c.active?`<button type="button" onclick="toggleMemberCode('${esc(c.id)}',false)">停用</button>`:`<button type="button" onclick="toggleMemberCode('${esc(c.id)}',true)">重新啟用</button>`}</div></div>`).join('')
+    :'<p class="hint">還沒有開通碼，輸入對方 Email 產生第一組。</p>';
+}
+window.copyMemberCode=async code=>{try{await navigator.clipboard.writeText(code);$('adminMsg').textContent='✅ 開通碼已複製，傳給對方輸入即可'}catch(e){$('adminMsg').textContent='開通碼：'+code}};
+window.toggleMemberCode=async(id,enable)=>{
+  try{const j=await adminApi('/api/admin/codes/'+encodeURIComponent(id)+(enable?'/enable':'/disable'),{method:'POST',body:'{}'});
+    $('adminMsg').textContent='✅ '+j.message;await loadAdminCodes();
+  }catch(e){$('adminMsg').textContent='❌ '+e.message}
+};
+async function loadAdminCodes(){
+  const j=await adminApi('/api/admin/codes');
+  renderAdminList(j.codes||[]);
+  if(j.note)$('adminMsg').textContent=j.note;
+}
+async function adminLogin(){
+  const code=$('adminCode').value.trim();if(!code)return $('adminMsg').textContent='❌ 請輸入站長碼';
+  try{const r=await fetch('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
+    const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'站長碼不正確');
+    sessionStorage.setItem('stockAdminCode',code);$('adminCode').value='';
+    $('adminLoginBox').hidden=true;$('adminTools').hidden=false;
+    $('adminMsg').textContent='✅ 站長登入成功';await loadAdminCodes();
+  }catch(e){$('adminMsg').textContent='❌ '+e.message}
+}
+async function genMemberCode(){
+  const email=$('memberEmail').value.trim();
+  try{const j=await adminApi('/api/admin/codes',{method:'POST',body:JSON.stringify({email,reusable:$('memberReusable').checked})});
+    $('adminMsg').innerHTML='✅ 已產生給 '+esc(j.record.email)+' 的'+(j.record.reusable?'可重用':'一次性')+'開通碼：<code>'+esc(j.record.code)+'</code>（點清單複製傳給對方）';
+    $('memberEmail').value='';await loadAdminCodes();
+  }catch(e){$('adminMsg').textContent='❌ '+e.message}
+}
+$('adminToggle').onclick=()=>{const p=$('adminPanel');p.hidden=!p.hidden;if(!p.hidden)p.scrollIntoView({behavior:'smooth'})};
+$('adminLoginBtn').onclick=adminLogin;
+$('adminCode').addEventListener('keydown',e=>{if(e.key==='Enter')adminLogin()});
+$('genCodeBtn').onclick=genMemberCode;
+$('refreshCodesBtn').onclick=()=>loadAdminCodes().catch(e=>$('adminMsg').textContent='❌ '+e.message);
+$('adminLogoutBtn').onclick=()=>{sessionStorage.removeItem('stockAdminCode');$('adminTools').hidden=true;$('adminLoginBox').hidden=false;$('adminPanel').hidden=true};
+if(adminCodeStored()){$('adminLoginBox').hidden=true;$('adminTools').hidden=false}
+
