@@ -8,6 +8,28 @@ const DATA_FILE=process.env.DATA_FILE||path.join(__dirname,'data.json');
 let adminData={codes:[]};
 try{if(fs.existsSync(DATA_FILE)){const j=JSON.parse(fs.readFileSync(DATA_FILE,'utf8'));if(j&&Array.isArray(j.codes))adminData=j}}catch(e){console.error('data.json 讀取失敗，從空清單開始：'+e.message)}
 function saveAdminData(){try{const tmp=DATA_FILE+'.tmp';fs.writeFileSync(tmp,JSON.stringify(adminData,null,2));fs.renameSync(tmp,DATA_FILE)}catch(e){console.error('data.json 寫入失敗：'+e.message)}}
+// 歷史名單：保存每日3支/新聞統整3張快照（同資料日期同類型只留最新一筆，最多180筆）。
+// Render 免費版重啟/重新部署可能遺失，正式版需接資料庫；前端與 API 都會誠實標示。
+const HISTORY_FILE=process.env.HISTORY_FILE||path.join(__dirname,'history.json');
+let historyData={entries:[]};
+try{if(fs.existsSync(HISTORY_FILE)){const j=JSON.parse(fs.readFileSync(HISTORY_FILE,'utf8'));if(j&&Array.isArray(j.entries))historyData=j}}catch(e){console.error('history.json 讀取失敗，從空清單開始：'+e.message)}
+function saveHistory(){try{const tmp=HISTORY_FILE+'.tmp';fs.writeFileSync(tmp,JSON.stringify(historyData,null,2));fs.renameSync(tmp,HISTORY_FILE)}catch(e){console.error('history.json 寫入失敗：'+e.message)}}
+function recordHistory(type,label,dataDate,items,meta={}){
+  const slim=(items||[]).map((x,i)=>({rank:x.rank||i+1,code:x.code,name:x.name,market:x.market||null,industry:x.industry||null,
+    close:x.close??null,changePct:x.changePct??null,score:x.composite??x.totalScore??x.score??null,
+    govScore:x.gov&&x.gov.completeness>=50?x.gov.score:null}));
+  const entry={type,label,dataDate:dataDate||taipeiDateStr(),savedAt:new Date().toISOString(),
+    savedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),count:slim.length,items:slim,...meta};
+  const key=e=>e.type+'|'+e.dataDate;
+  const idx=historyData.entries.findIndex(e=>key(e)===key(entry));
+  const sig=e=>JSON.stringify(e.items);
+  if(idx>=0&&sig(historyData.entries[idx])===sig(entry))return historyData.entries[idx];
+  if(idx>=0)historyData.entries[idx]=entry;else historyData.entries.unshift(entry);
+  historyData.entries.sort((a,b)=>String(b.dataDate).localeCompare(String(a.dataDate))||String(b.savedAt).localeCompare(String(a.savedAt)));
+  historyData.entries=historyData.entries.slice(0,180);
+  saveHistory();
+  return entry;
+}
 function safeEq(a,b){if(!a||!b)return false;const x=Buffer.from(String(a)),y=Buffer.from(String(b));return x.length===y.length&&crypto.timingSafeEqual(x,y)}
 function isAdmin(req){return !!ADMIN_CODE&&safeEq(req.headers['x-admin-code'],ADMIN_CODE)}
 function findCodeRecord(code){return adminData.codes.find(c=>safeEq(c.code,code))||null}
@@ -84,7 +106,7 @@ function enrich(s){
   s.closePos=(s.high>s.low)?round((s.close-s.low)/(s.high-s.low)*100,0):null;
   s.lotCost=s.close!=null?Math.round(s.close*1000):null;
   s.isETF=/^00/.test(s.code);
-  s.anomalies=anomalyReasons(s);s.warnings=dataWarnings(s);s.gov=governanceScore(s);s.quality=dataQuality(s);s.score=score(s).total;s._q=(s.code+' '+s.name+' '+(s.industry||'')+' '+s.market).toLowerCase();
+  s.anomalies=anomalyReasons(s);s.warnings=dataWarnings(s);s.anomalyTier=anomalyTier(s);s.gov=governanceScore(s);s.quality=dataQuality(s);s.score=score(s).total;s._q=(s.code+' '+s.name+' '+(s.industry||'')+' '+s.market).toLowerCase();
   return s;
 }
 function score(s){
@@ -157,7 +179,7 @@ function governanceScore(s){
   const known=items.filter(x=>!x.evidence.startsWith('未知')).length;
   const completeness=Math.round(known/items.length*100);
   const label=completeness<50?'證據不足，不能判定':score>=80?'證據較完整、形式監督較強':score>=60?'證據中等，仍有未知':score>=40?'證據偏弱，先查未知項目':'證據很少，不能判定制度好壞';
-  return{score,completeness,label,breakdown:items,note:'制度證據分只看公開欄位有沒有證據（基本資料、會計師、未兼任、獨董、出席率、委員會、規程），查不到給0分並標未知；分數高不保證制度真的好，治理評鑑/裁罰/責任制仍未知。'};
+  return{score,completeness,label,breakdown:items,note:'制度證據分只看公開欄位有沒有證據（基本資料、會計師、未兼任、獨董、出席率、委員會、規程），查不到給0分並標未知；這是「證據完整度/形式監督」分數，不是上漲機率、不是報酬率、不是買進訊號，分數高不保證制度真的好、更不保證股價會漲，治理評鑑/裁罰/責任制仍未知。',notProbability:'制度證據分 ≠ 上漲機率：90分不代表90%會漲，低分也不代表一定跌；它只回答公開治理證據齊不齊、形式監督強不強。'};
 }
 function dataWarnings(s){
   const r=[];
@@ -175,10 +197,10 @@ function dataQuality(s){
   const fields=[s.date,s.close,s.volume,s.value,s.pe,s.pb,s.yield,s.revYoY,s.revCumYoY,s.industry,s.profile,s.board,s.committees,s.labor];
   const have=fields.filter(v=>v!=null&&v!=='').length;
   const completeness=Math.round(have/fields.length*100);
-  const anomalies=anomalyReasons(s);
-  return{completeness,anomalies,warnings:dataWarnings(s),
-    level:anomalies.length?'異常攔截':completeness>=80?'資料較完整':completeness>=55?'資料中等':'資料不足',
-    note:anomalies.length?'有異常值，已排除於每日3支與精選，未查清前不當優勢。':'完整度只代表公開欄位齊不齊，不代表股票好壞；缺資料不給中性分冒充。'};
+  const anomalies=anomalyReasons(s);const tier=anomalyTier(s);
+  return{completeness,anomalies,warnings:dataWarnings(s),anomalyTier:tier,
+    level:tier.level===1?'一級異常攔截':tier.level===2?'二級警戒':tier.level===3?'三級提醒':completeness>=80?'資料較完整':completeness>=55?'資料中等':'資料不足',
+    note:tier.action+' 完整度只代表公開欄位齊不齊，不代表股票好壞；缺資料不給中性分冒充。'};
 }
 
 function buildDetail(s,realtime){
@@ -207,7 +229,7 @@ function buildDetail(s,realtime){
   else if(!isETF)govUnknown.push('治理規程清單公開欄位未抓到，標未知。');
   govUnknown.push('公司治理評鑑名次/分數、內部控制缺失、裁罰紀錄本頁未納入，不能宣稱制度排名好或壞。');
   const govScore=(s.board&&s.committees&&s.chairDualRole)?'證據較完整':(govEvidence.length>=2?'部分證據':'資料不足');
-  const govS=governanceScore(s);const governance={verdict:govScore+'：只能依下列公開證據判讀，不能一句話斷定制度好不好',score:govS.score,completeness:govS.completeness,label:govS.label,breakdown:govS.breakdown,scoreNote:govS.note,evidence:govEvidence,unknowns:govUnknown};
+  const govS=governanceScore(s);const governance={verdict:govScore+'：只能依下列公開證據判讀，不能一句話斷定制度好不好',score:govS.score,completeness:govS.completeness,label:govS.label,breakdown:govS.breakdown,scoreNote:govS.note,notProbability:govS.notProbability||'制度證據分 ≠ 上漲機率：90分不代表90%會漲，低分也不代表一定跌；它只回答公開治理證據齊不齊、形式監督強不強。',evidence:govEvidence,unknowns:govUnknown};
   const laborEvidence=[];
   if(s.labor){
     const l=s.labor;
@@ -243,7 +265,7 @@ function analyze(s,realtime=null){
     disclaimer:'公開資料整理，不是買賣建議、不保證獲利。'};
 }
 function publicStock(s){const{profile,board,committees,labor,govRules,_q,...x}=s;return x}
-function slimStock(s){return{code:s.code,name:s.name,market:s.market,industry:s.industry||null,close:s.close??null,changePct:s.changePct??null,score:s.score??null,isETF:!!s.isETF,lotCost:s.lotCost??null,anomalies:s.anomalies||[],gov:s.gov?{score:s.gov.score,completeness:s.gov.completeness,label:s.gov.label}:null,quality:s.quality?{completeness:s.quality.completeness,level:s.quality.level}:null}}
+function slimStock(s){return{code:s.code,name:s.name,market:s.market,industry:s.industry||null,close:s.close??null,changePct:s.changePct??null,score:s.score??null,isETF:!!s.isETF,lotCost:s.lotCost??null,anomalies:s.anomalies||[],anomalyTier:s.anomalyTier||null,qualityLevel:s.quality?s.quality.level:null,gov:s.gov?{score:s.gov.score,completeness:s.gov.completeness,label:s.gov.label}:null,quality:s.quality?{completeness:s.quality.completeness,level:s.quality.level}:null}}
 function tickSize(price){return price<10?0.01:price<50?0.05:price<100?0.1:price<500?0.5:price<1000?1:5}
 function tickRound(price){if(price==null||!Number.isFinite(price))return null;const t=tickSize(price);return round(Math.round(price/t)*t,2)}
 function anomalyReasons(s){const r=[];
@@ -263,9 +285,32 @@ function anomalyReasons(s){const r=[];
   if(s.volume>0&&s.value>0&&s.close>0){const avg=s.value/s.volume;if(Math.abs(avg-s.close)/s.close>0.25)r.push('成交均價與收盤價差距過大（均價約 '+round(avg,2)+' 元，先查資料口徑）')}
   return r}
 function isAnomalous(s){return anomalyReasons(s).length>0}
+// 異常三級攔截：一級=數字本身不可信/口徑錯誤，全部名單排除；
+// 二級=數字可信但風險/誤導性高，每日3支與新聞統整排除，精選/搜尋保留但明標警戒；
+// 三級=輕微提醒，可入選但卡片與詳細頁要標示，不能假裝沒事。
+function anomalyTier(s){
+  const items=[];
+  for(const r of anomalyReasons(s))items.push({level:1,reason:r,action:'一級攔截：排除於每日3支、新聞統整與精選，未查清前不當優勢。'});
+  for(const r of dataWarnings(s))items.push({level:2,reason:r,action:'二級警戒：排除於每日3支與新聞統整；搜尋/精選可看，但要先查清再研究。'});
+  const minor=[];
+  if(s.pe!=null&&s.pe>=35&&s.pe<=60)minor.push('本益比偏高 '+round(s.pe,1)+' 倍');
+  if(s.pb!=null&&s.pb>=4&&s.pb<=10)minor.push('股價淨值比偏高 '+round(s.pb,2)+' 倍');
+  if(s.changePct!=null&&Math.abs(s.changePct)>=5&&Math.abs(s.changePct)<=10.5)minor.push('單日漲跌較大 '+round(s.changePct,2)+'%');
+  if(s.volume!=null&&s.volume>=200000&&s.volume<500000)minor.push('成交量中等偏低（流動性留意）');
+  if(s.revYoY!=null&&Math.abs(s.revYoY)>60&&Math.abs(s.revYoY)<=100)minor.push('月營收年增幅度較大 '+round(s.revYoY,1)+'%（留意基期）');
+  for(const r of minor)items.push({level:3,reason:r,action:'三級提醒：可入選，但卡片與詳細頁明標，部位要更保守。'});
+  const level=items.length?Math.min(...items.map(x=>x.level)):0;
+  const label=level===1?'一級異常攔截':level===2?'二級警戒':level===3?'三級提醒':'無異常提醒';
+  const action=level===1?'一級攔截：已排除於每日3支、新聞統整與精選。'
+    :level===2?'二級警戒：已排除於每日3支與新聞統整，搜尋/精選保留但明標警戒。'
+    :level===3?'三級提醒：可入選，但已明標提醒，不要假裝沒事。'
+    :'目前公開欄位未觸發異常攔截；不代表沒風險，財報與未知項目仍要查。';
+  return{level,label,action,items};
+}
+function blockedForTopPicks(s){const t=s.anomalyTier||anomalyTier(s);return t.level===1||t.level===2}
 function evidenceComplete(s){const sig=signals(s);const real=sig.strengths.filter(x=>!x.title.includes('證據不足'));return{ok:real.length>=2&&s.revYoY!=null&&s.revCumYoY!=null&&s.pe!=null&&s.pb!=null&&s.yield!=null&&s.volume!=null&&s.value!=null&&!!s.industry&&!!s.date,realStrengths:real.length}}
 function dailyPicks(pool){
-  const cand=pool.filter(s=>s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=500000&&(s.value||0)>=10000000&&s.pe>0&&s.pe<=30&&(s.yield==null||s.yield<=12)&&s.revYoY!=null&&s.revYoY>-5&&s.revCumYoY!=null&&s.revCumYoY>-5&&!isAnomalous(s)&&evidenceComplete(s).ok&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
+  const cand=pool.filter(s=>s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=500000&&(s.value||0)>=10000000&&s.pe>0&&s.pe<=30&&(s.yield==null||s.yield<=12)&&s.revYoY!=null&&s.revYoY>-5&&s.revCumYoY!=null&&s.revCumYoY>-5&&!blockedForTopPicks(s)&&evidenceComplete(s).ok&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
   const ranked=cand.map(s=>{const d=score(s);const composite=Math.round(d.growth*.35+d.valuation*.3+d.trend*.2+d.liquidity*.15);
     const reasons=[];
     if(s.revYoY>=10)reasons.push(`月營收年增 ${round(s.revYoY,1)}%`);
@@ -279,10 +324,13 @@ function dailyPicks(pool){
     return{...publicStock(s),composite,whyProfit:`為什麼相對有利（研究清單，不是保證賺）：${reasons.join('、')}。營收或配息提供基本面支撐，估值未過熱時，市場比較有機會給評價上修；這是潛力，不是保證賺。`,
       watchPrice,stopLoss,risk:`風險參考價（已依升降單位取整）跌破 ${stopLoss} 元或放量跌破今日低點 ${s.low??'—'} 元，代表短線轉弱，先停損或減碼，不要攤平硬凹。`,
       noBuy:`不研究／不買情況：開盤直接跳漲超過 5%、月營收轉衰退、本益比衝上 30 倍以上，或大盤重挫時，先等回檔到觀察價附近再研究。`}});
-  ranked.sort((a,b)=>b.composite-a.composite);
+  // 每日最多3支、允許0支：綜合分未達60不入選，門檻不因湊滿3支而降低。
+  const qualified=ranked.filter(s=>s.composite>=60);
+  qualified.sort((a,b)=>b.composite-a.composite);
   const out=[],industries=new Set();
-  for(const s of ranked){if(out.length>=3)break;if(s.industry&&industries.has(s.industry)&&ranked.length>10)continue;out.push(s);if(s.industry)industries.add(s.industry)}
-  for(const s of ranked){if(out.length>=3)break;if(!out.some(x=>x.code===s.code))out.push(s)}
+  for(const s of qualified){if(out.length>=3)break;if(s.industry&&industries.has(s.industry)&&qualified.length>10)continue;out.push(s);if(s.industry)industries.add(s.industry)}
+  for(const s of qualified){if(out.length>=3)break;if(!out.some(x=>x.code===s.code))out.push(s)}
+  out.candidateCount=cand.length;out.qualifiedCount=qualified.length;
   return out;
 }
 function poolFor(data){return data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000)}
@@ -309,9 +357,15 @@ async function board(data,unlocked=false,owner=false){
   ];
   const daily=dailyPicks(pool);
   const shownDaily=daily.map(s=>({...s,locked:false,free:true,newsImpact:newsImpactForStock(s.code)}));
+  const dailyMeta={count:shownDaily.length,max:3,allowZero:true,thresholdLowered:false,
+    candidateCount:daily.candidateCount??null,qualifiedCount:daily.qualifiedCount??null,
+    rule:'每日最多3支、允許0支：平民價/量能/估值/營收/證據完整/異常一二級攔截/綜合分60門檻全過才入選；符合條件不足3支就少列、0支就顯示0支，絕不降門檻硬湊。',
+    note:shownDaily.length===0?'今天0支符合嚴格門檻，寧缺勿濫，不降門檻硬湊；先看新聞重大風險與精選研究，不要為了買而買。'
+      :shownDaily.length<3?('今天只有 '+shownDaily.length+' 支符合嚴格門檻，不硬湊滿3支、不降門檻。'):null};
+  recordHistory('daily3','每日研究清單（最多3支）',data.dataDate,shownDaily,{note:dailyMeta.note});
   const shownCats=cats;
-  await misBatch([...shownDaily,...cats.flatMap(c=>c.items)]);const ms=marketStatus();return{unlocked:true,free:true,owner:!!owner,marketStatus:ms,dataDateLabel:'收盤資料日期 上市 '+(data.dataDates?.['上市']||'未知')+'／上櫃 '+(data.dataDates?.['上櫃']||'未知')+(ms.isOpen?'；盤中另顯示MIS約5秒延遲行情':'；目前'+ms.label+'，顯示最近交易日收盤')+'；抓取時間 '+taipeiDateStr(new Date(data.fetchedAt))+' '+taipeiTimeStr(new Date(data.fetchedAt))+'（台北）',paywall:null,daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,dataDates:data.dataDates,universe:data.universe,fetchedAt:data.fetchedAt,warnings:data.warnings,
-    rule:'完全免費使用：註冊後每日3支、精選12與搜尋分析全部開放。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買；非投資建議、不保證獲利。'};
+  await misBatch([...shownDaily,...cats.flatMap(c=>c.items)]);const ms=marketStatus();return{unlocked:true,free:true,owner:!!owner,marketStatus:ms,dataDateLabel:'收盤資料日期 上市 '+(data.dataDates?.['上市']||'未知')+'／上櫃 '+(data.dataDates?.['上櫃']||'未知')+(ms.isOpen?'；盤中另顯示MIS約5秒延遲行情':'；目前'+ms.label+'，顯示最近交易日收盤')+'；抓取時間 '+taipeiDateStr(new Date(data.fetchedAt))+' '+taipeiTimeStr(new Date(data.fetchedAt))+'（台北）',paywall:null,daily3:shownDaily,daily3Meta:dailyMeta,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,dataDates:data.dataDates,universe:data.universe,fetchedAt:data.fetchedAt,warnings:data.warnings,
+    rule:'完全免費使用：註冊後每日最多3支（允許0支、不降門檻）、精選12與搜尋分析全部開放。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買；非投資建議、不保證獲利。'};
 }
 async function misStock(code){
   for(const [pre,market] of [['tse_','上市'],['otc_','上櫃']]){
@@ -476,7 +530,7 @@ function analyzeNewsItem(it,stocks){
 // 產業候選不只每則新聞列出的代表股，而是該產業符合平民價/量能門檻者全體，權重低於直接點名。
 function newsTopPicks(domestic,foreign,stocks){
   const byCode=new Map((stocks||[]).map(s=>[s.code,s]));
-  const basic=s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=300000&&s.value>0&&!isAnomalous(s);
+  const basic=s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=300000&&s.value>0&&!blockedForTopPicks(s);
   const catStocks=NEWS_STOCK_CATEGORIES.map(([label,re,industryKeys])=>{
     const keys=industryKeys.flatMap(e=>Array.isArray(e)?e:[e]);
     return{label,re,items:(stocks||[]).filter(s=>basic(s)&&s.industry&&keys.some(k=>s.industry.includes(k)))};
@@ -511,7 +565,7 @@ function newsTopPicks(domestic,foreign,stocks){
     if(s.isETF||!/^\d{4}$/.test(s.code))continue;
     if(!(s.close>=10&&s.close<=300&&s.lotCost<=300000))continue; // 平民價：一張30萬內
     if((s.volume||0)<300000||!(s.value>0))continue;
-    if(isAnomalous(s))continue;
+    if(blockedForTopPicks(s))continue;
     if(x.pos<1)continue; // 完全沒有利多影響不入選；利空不少於利多者扣分並明標「相對優勢、不是絕對利多」
     const sig=signals(s);
     const realStrengths=sig.strengths.filter(v=>!v.title.includes('證據不足'));
@@ -524,6 +578,7 @@ function newsTopPicks(domestic,foreign,stocks){
     const govPts=govKnown?round(s.gov.score*0.20,1):0;
     const pricePts=round(15*(1-((s.close-10)/290)*0.6),1);
     const total=round(newsPts+evidencePts+govPts+pricePts,1);
+    if(total<50)continue; // 統整分未達50不入選：最多3支、允許0支，不降門檻硬湊
     const why=[
       x.neg>=x.pos
         ?`新聞利多 ${x.pos} 則${x.posDirect?'（直接提到公司 '+x.posDirect+' 則）':''}、利空 ${x.neg} 則，利空不少於利多——這是今日新聞統整後的「相對」優勢，不是絕對利多，利空已在分數扣分。`
@@ -551,9 +606,71 @@ function newsTopPicks(domestic,foreign,stocks){
   }
   scored.sort((a,b)=>b.totalScore-a.totalScore||b.newsCounts.pos-a.newsCounts.pos||b.newsCounts.posDirect-a.newsCounts.posDirect||(b.score||0)-(a.score||0));
   const items=scored.slice(0,3).map((s,i)=>({...s,rank:i+1}));
-  return{items,candidateCount:agg.size,eligibleCount:scored.length,
+  return{items,count:items.length,max:3,allowZero:true,thresholdLowered:false,minScore:50,candidateCount:agg.size,eligibleCount:scored.length,
     rule:'新聞統整最有優勢3張：從今日台灣＋外國新聞直接點名與新聞相關產業的平民股候選統整（產業候選權重低於直接點名），依新聞利多影響次數（利空扣分、中性不加分）、優勢證據、制度證據分、平民價（10–300元、一張30萬內）綜合挑3支；異常值、天價股、優勢證據不足、完全沒有利多影響者排除；利空不少於利多者扣分並明標相對優勢、不是絕對利多，符合條件不足3支就少列、寧缺勿濫。只是研究清單，不是叫你買；非投資建議、不保證獲利。',
-    note:items.length<3?('今日符合條件的只有 '+items.length+' 支（新聞影響候選 '+agg.size+' 支、通過門檻 '+scored.length+' 支），不硬湊滿3支。'):null};
+    note:items.length===0?('今日新聞統整0支符合門檻（候選 '+agg.size+' 支、通過門檻 '+scored.length+' 支），允許0支、不降門檻硬湊；先看重大風險提示。'):items.length<3?('今日符合條件的只有 '+items.length+' 支（新聞影響候選 '+agg.size+' 支、通過門檻 '+scored.length+' 支），不硬湊滿3支、不降門檻。'):null};
+}
+// 新聞去重：同一事件不同來源常只差標點/贅詞/數字寫法，用正規化標題＋字元bigram相似度合併，
+// 合併後保留所有來源（sources/duplicateCount），不重複計入利多/利空則數與統整。
+function normalizeNewsTitle(t){
+  return String(t||'').toLowerCase()
+    .replace(/【[^】]*】|\[[^\]]*\]|\([^)]*\)/g,'')
+    .replace(/快訊|即時|更新|獨家|分析|專家|外媒|報導|指出|表示|認為/g,'')
+    .replace(/[^a-z0-9\u4e00-\u9fff]/g,'');
+}
+function titleSimilarity(a,b){
+  const x=normalizeNewsTitle(a),y=normalizeNewsTitle(b);
+  if(!x||!y)return 0;if(x===y)return 1;
+  if(x.length>=8&&y.includes(x))return 0.92;
+  if(y.length>=8&&x.includes(y))return 0.92;
+  const grams=t=>{const set=new Set();for(let i=0;i<t.length-1;i++)set.add(t.slice(i,i+2));return set};
+  const gx=grams(x),gy=grams(y);if(!gx.size||!gy.size)return 0;
+  let hit=0;for(const g of gx)if(gy.has(g))hit++;
+  return hit/Math.min(gx.size,gy.size);
+}
+function dedupeNews(items){
+  const out=[];
+  for(const it of items){
+    const dup=out.find(o=>o.link===it.link||titleSimilarity(o.title,it.title)>=0.72);
+    if(dup){
+      dup.duplicateCount=(dup.duplicateCount||1)+1;
+      dup.sources=dup.sources||[dup.source];
+      if(!dup.sources.includes(it.source))dup.sources.push(it.source);
+      dup.mergedTitles=dup.mergedTitles||[dup.title];
+      if(!dup.mergedTitles.includes(it.title))dup.mergedTitles.push(it.title);
+      // 保留較早發布時間與較完整摘要
+      if(it.publishedAt&&(!dup.publishedAt||it.publishedAt<dup.publishedAt)){dup.publishedAt=it.publishedAt;dup.publishedTaipei=it.publishedTaipei}
+      if((it.summary||'').length>(dup.summary||'').length)dup.summary=it.summary;
+      continue;
+    }
+    out.push({...it,duplicateCount:1,sources:[it.source],mergedTitles:[it.title]});
+  }
+  return out;
+}
+// 重大風險獨立提示：戰爭/崩盤/違約/詐欺/下市/制裁/關稅衝擊/天災等不埋在一般新聞裡，
+// 單獨拉出紅色區塊；只依標題摘要關鍵字，查不到不編造，仍要點原文確認。
+const MAJOR_RISK_RULES=[
+ ['戰爭/軍事衝突',/戰爭|開戰|空襲|飛彈|導彈|入侵|軍事衝突|\bwar\b|airstrike|missile|invasion/],
+ ['市場崩跌/金融危機',/崩盤|股災|金融危機|系統性風險|熔斷|暴跌.*(千點|%)|market crash|financial crisis|circuit breaker/],
+ ['違約/倒閉/下市',/違約|倒閉|破產|下市|停牌|跳票|default|bankrupt|delist/],
+ ['詐欺/財報造假/調查',/詐欺|造假|掏空|內線交易|檢調搜索|fraud|accounting scandal|investigation/],
+ ['制裁/關稅衝擊',/制裁|加徵關稅|關稅.*(提高|上調|衝擊)|出口管制|sanction|tariff.*(hike|increase)/],
+ ['天災/重大事故',/地震|颱風.*(重創|停工)|爆炸|火災.*(停工|產線)|earthquake|explosion/],
+ ['央行/利率意外',/意外升息|緊急升息|緊急降息|央行.*(干預|阻貶)|surprise rate hike/],
+ ['地緣/供應鏈中斷',/封鎖|禁運|供應鏈中斷|斷鏈|embargo|blockade|supply chain disruption/],
+];
+function majorRisksFromNews(items){
+  const out=[];
+  for(const n of items){
+    const text=(n.title+' '+(n.summary||'')).toLowerCase();
+    const hits=MAJOR_RISK_RULES.filter(([,re])=>re.test(text)).map(([label])=>label);
+    if(!hits.length)continue;
+    out.push({title:n.title,link:n.link,source:n.source,sources:n.sources||[n.source],duplicateCount:n.duplicateCount||1,
+      group:n.group,publishedTaipei:n.publishedTaipei,riskTypes:hits,impact:n.impact,industries:n.industries,
+      affectedStocks:(n.affectedStocks||[]).slice(0,6),
+      why:'觸發重大風險關鍵字（'+hits.join('、')+'），獨立提示、不埋在一般新聞裡；這類事件可能讓大盤與相關產業跳空，先點原文確認、等開盤量價，不要只看統整3張就追。關鍵字判讀可能誤判，不是投資建議。'});
+  }
+  return out.slice(0,8);
 }
 let newsCache=null,newsCacheAt=0,newsInflight=null;
 async function loadNews(force=false){
@@ -570,12 +687,18 @@ async function loadNews(force=false){
         if(!items.length)warnings.push(meta.source+'：抓到內容但沒有可解析新聞，標未知');
         all.push(...items.slice(0,15));}
       catch(e){warnings.push(meta.source+'：抓取失敗（'+e.message+'），該來源標未知，不編造新聞')}}));
-    const seen=new Set(),dedup=all.filter(it=>{const k=it.title.toLowerCase();if(seen.has(k))return false;seen.add(k);return true})
-      .sort((a,b)=>(b.publishedAt||'').localeCompare(a.publishedAt||'')).map(it=>analyzeNewsItem(it,stocks));
+    const rawCount=all.length;
+    const dedup=dedupeNews(all.sort((a,b)=>(b.publishedAt||'').localeCompare(a.publishedAt||'')))
+      .map(it=>analyzeNewsItem(it,stocks));
+    const dedupedCount=rawCount-dedup.length;
     const balanced=g=>{const per={},out=[];for(const x of dedup.filter(y=>y.group===g)){per[x.source]=(per[x.source]||0)+1;if(per[x.source]<=4)out.push(x);if(out.length>=8)break}return out};
     const domestic=balanced('domestic'),foreign=balanced('foreign');
     const count=arr=>({偏利多:arr.filter(x=>x.impact==='偏利多').length,偏利空:arr.filter(x=>x.impact==='偏利空').length,中性:arr.filter(x=>x.impact==='中性').length});
-    const result={ok:domestic.length+foreign.length>0,domestic,foreign,newsTop3:newsTopPicks(domestic,foreign,stocks),
+    const top3=newsTopPicks(domestic,foreign,stocks);
+    recordHistory('newsTop3','新聞統整最有優勢（最多3張）',stockDataDate,top3.items,{note:top3.note});
+    const result={ok:domestic.length+foreign.length>0,domestic,foreign,newsTop3:top3,
+      majorRisks:majorRisksFromNews([...domestic,...foreign]),
+      dedupe:{rawCount,dedupedCount,keptCount:dedup.length,note:'同一事件不同來源以正規化標題相似度合併，保留所有來源、不重複計入利多/利空與統整分。'},
       summary:{domestic:count(domestic),foreign:count(foreign)},
       fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),warnings,
       sources:NEWS_SOURCES.map(x=>x.source),
@@ -640,6 +763,10 @@ const server=http.createServer(async(req,res)=>{
         return sendJSON(res,{ok:true,record:publicCodeRecord(rec),message:rec.active?'已重新啟用':'已停用，對方用這組碼與已開通裝置都會失效'});
       }
       return sendJSON(res,{error:'unknown admin api'},404);
+    }
+    if(u.pathname==='/api/history'){
+      return sendJSON(res,{ok:true,entries:historyData.entries.slice(0,60),
+        note:'歷史名單保存每日3支與新聞統整3張快照（同資料日期同類型只留最新一筆，最多180筆）；Render 免費版重啟或重新部署可能遺失，正式版需接資料庫。歷史名單只是當時研究清單，不代表之後漲跌、不保證獲利。'});
     }
     if(u.pathname==='/api/news'){const n=await loadNews();return sendJSON(res,n,n.ok?200:503)}
     if(u.pathname.startsWith('/api/')){
