@@ -471,6 +471,90 @@ function analyzeNewsItem(it,stocks){
   const affected=affectedStocksForNews(it,stocks);
   return{...it,impact,industries:industries.length?industries:['影響產業未知'],why,...affected,
     note:'關鍵字判讀，只供研究參考，不是投資建議、不保證漲跌；點標題看原文，點影響股票看該股詳細。'}}
+// 新聞統整最有優勢3張：從今日新聞直接點名＋新聞相關產業的平民股候選統整，綜合新聞利多影響、
+// 優勢證據（體質分＋真優勢數）、制度證據分與平民價計分；異常/天價/證據不足排除，寧缺勿濫。
+// 產業候選不只每則新聞列出的代表股，而是該產業符合平民價/量能門檻者全體，權重低於直接點名。
+function newsTopPicks(domestic,foreign,stocks){
+  const byCode=new Map((stocks||[]).map(s=>[s.code,s]));
+  const basic=s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=300000&&s.value>0&&!isAnomalous(s);
+  const catStocks=NEWS_STOCK_CATEGORIES.map(([label,re,industryKeys])=>{
+    const keys=industryKeys.flatMap(e=>Array.isArray(e)?e:[e]);
+    return{label,re,items:(stocks||[]).filter(s=>basic(s)&&s.industry&&keys.some(k=>s.industry.includes(k)))};
+  });
+  const agg=new Map();
+  for(const n of [...(domestic||[]),...(foreign||[])]){
+    const text=(n.title+' '+(n.summary||'')).toLowerCase();
+    const perNews=new Map(); // code -> {s,direct,reason}，同一則新聞每支只計一次
+    for(const c of catStocks){
+      if(!c.re.test(text))continue;
+      for(const s of c.items){
+        if(!perNews.has(s.code))perNews.set(s.code,{s,direct:false,reason:'產業別「'+s.industry+'」與新聞主題「'+c.label+'」相關（統整候選，非新聞直接點名）'});
+      }
+    }
+    for(const a of (n.affectedStocks||[])){
+      const s=byCode.get(a.code);if(!s||!basic(s))continue;
+      const prev=perNews.get(a.code);
+      perNews.set(a.code,{s,direct:a.matchType==='direct'||!!(prev&&prev.direct),representative:true,reason:a.reason});
+    }
+    for(const {s,direct,representative,reason} of perNews.values()){
+      let x=agg.get(s.code);
+      if(!x){x={s,pos:0,neg:0,neu:0,posDirect:0,posIndustry:0,negDirect:0,repPos:0,repNeg:0,items:[]};agg.set(s.code,x)}
+      if(n.impact==='偏利多'){x.pos++;if(direct)x.posDirect++;else{x.posIndustry++;if(representative)x.repPos++}}
+      else if(n.impact==='偏利空'){x.neg++;if(direct)x.negDirect++;else if(representative)x.repNeg++}
+      else x.neu++;
+      x.items.push({title:n.title,source:n.source,group:n.group,impact:n.impact,matchType:direct?'direct':'industry',reason,publishedTaipei:n.publishedTaipei,link:n.link});
+    }
+  }
+  const scored=[];
+  for(const x of agg.values()){
+    const s=x.s;
+    if(s.isETF||!/^\d{4}$/.test(s.code))continue;
+    if(!(s.close>=10&&s.close<=300&&s.lotCost<=300000))continue; // 平民價：一張30萬內
+    if((s.volume||0)<300000||!(s.value>0))continue;
+    if(isAnomalous(s))continue;
+    if(x.pos<1)continue; // 完全沒有利多影響不入選；利空不少於利多者扣分並明標「相對優勢、不是絕對利多」
+    const sig=signals(s);
+    const realStrengths=sig.strengths.filter(v=>!v.title.includes('證據不足'));
+    if(realStrengths.length<2)continue; // 優勢證據不足不入選
+    const govKnown=s.gov&&s.gov.score!=null&&s.gov.completeness>=50;
+    // 計分（滿分100，明細公開）：新聞利多影響40＋優勢證據25＋制度證據20＋平民價15
+    const rawNews=x.posDirect*2+x.posIndustry+x.repPos*0.5-(x.negDirect*2+(x.neg-x.negDirect)+x.repNeg*0.5); // 直接點名>產業代表股>產業候選；中性不加分
+    const newsPts=round(40*clamp(rawNews/4,0,1),1);
+    const evidencePts=round((s.score||0)*0.25,1);
+    const govPts=govKnown?round(s.gov.score*0.20,1):0;
+    const pricePts=round(15*(1-((s.close-10)/290)*0.6),1);
+    const total=round(newsPts+evidencePts+govPts+pricePts,1);
+    const why=[
+      x.neg>=x.pos
+        ?`新聞利多 ${x.pos} 則${x.posDirect?'（直接提到公司 '+x.posDirect+' 則）':''}、利空 ${x.neg} 則，利空不少於利多——這是今日新聞統整後的「相對」優勢，不是絕對利多，利空已在分數扣分。`
+        :`新聞利多影響 ${x.pos} 則${x.posDirect?'（其中直接提到公司 '+x.posDirect+' 則）':''}${x.neg?'、利空 '+x.neg+' 則已扣分':''}，是今日新聞統整後相對占優勢的一張。`,
+      ...realStrengths.slice(0,2).map(v=>`優勢證據：${v.title}——${v.evidence}。${v.why}`),
+      govKnown?`制度證據分 ${s.gov.score}（完整度 ${s.gov.completeness}%）：${s.gov.label}，只看公開證據，不保證制度真的好。`:'制度證據不足（完整度未達50%），制度分以0計、標未知，不亂給分。',
+      `平民價：股價 ${s.close} 元、一張約 ${(s.lotCost/10000).toFixed(1)} 萬元，10–300 元範圍內買得起。`,
+    ];
+    const risks=[];
+    if(x.neg)risks.push(`今日新聞也有 ${x.neg} 則偏利空提到它，方向不是一面倒，開盤量價沒確認前不要追。`);
+    for(const w of sig.weaknesses.slice(0,2))risks.push(`${w.title}——${w.evidence}。${w.why}`);
+    for(const w of (s.warnings||[]).slice(0,2))risks.push(w);
+    if(s.changePct!=null&&s.changePct>=5)risks.push(`今日已漲 ${round(s.changePct,2)}%，新聞利多可能已反映在價格，追高風險大。`);
+    risks.push('新聞關鍵字判讀可能誤判，候選含新聞相關產業股（不是每支都被新聞直接點名）；只是可能受影響，不保證漲、不保證賺。');
+    scored.push({...publicStock(s),rank:null,totalScore:total,
+      scoreBreakdown:{news:newsPts,evidence:evidencePts,governance:govPts,affordable:pricePts,
+        rule:'滿分100＝新聞利多影響40（直接提到公司權重最高、產業代表股次之、產業候選最低，利空扣分）＋優勢證據25（體質分換算）＋制度證據20＋平民價15'},
+      newsCounts:{pos:x.pos,neg:x.neg,neu:x.neu,posDirect:x.posDirect,posIndustry:x.posIndustry,repPos:x.repPos,repNeg:x.repNeg},
+      newsDirection:x.pos>x.neg?'利多占優':x.neg>x.pos?'利空較多（相對優勢）':'利多利空相當（相對優勢）',
+      newsItems:x.items.sort((a,b)=>(a.impact==='偏利多'?0:1)-(b.impact==='偏利多'?0:1)).slice(0,3),
+      strengths:realStrengths.slice(0,3),why,risk:risks.join(' '),risks,
+      watchPrice:tickRound(Math.min(s.close*0.98,(s.low||s.close)*1.01)),
+      stopLoss:tickRound(Math.max(s.close*0.92,(s.low||s.close)*0.97)),
+      noBuy:'不研究／不買情況：開盤跳漲超過5%、利空新聞增加、月營收轉衰退或大盤重挫時，先等回檔再研究。'});
+  }
+  scored.sort((a,b)=>b.totalScore-a.totalScore||b.newsCounts.pos-a.newsCounts.pos||b.newsCounts.posDirect-a.newsCounts.posDirect||(b.score||0)-(a.score||0));
+  const items=scored.slice(0,3).map((s,i)=>({...s,rank:i+1}));
+  return{items,candidateCount:agg.size,eligibleCount:scored.length,
+    rule:'新聞統整最有優勢3張：從今日台灣＋外國新聞直接點名與新聞相關產業的平民股候選統整（產業候選權重低於直接點名），依新聞利多影響次數（利空扣分、中性不加分）、優勢證據、制度證據分、平民價（10–300元、一張30萬內）綜合挑3支；異常值、天價股、優勢證據不足、完全沒有利多影響者排除；利空不少於利多者扣分並明標相對優勢、不是絕對利多，符合條件不足3支就少列、寧缺勿濫。只是研究清單，不是叫你買；非投資建議、不保證獲利。',
+    note:items.length<3?('今日符合條件的只有 '+items.length+' 支（新聞影響候選 '+agg.size+' 支、通過門檻 '+scored.length+' 支），不硬湊滿3支。'):null};
+}
 let newsCache=null,newsCacheAt=0,newsInflight=null;
 async function loadNews(force=false){
   if(!force&&newsCache&&Date.now()-newsCacheAt<15*60*1000)return newsCache;
@@ -491,7 +575,7 @@ async function loadNews(force=false){
     const balanced=g=>{const per={},out=[];for(const x of dedup.filter(y=>y.group===g)){per[x.source]=(per[x.source]||0)+1;if(per[x.source]<=4)out.push(x);if(out.length>=8)break}return out};
     const domestic=balanced('domestic'),foreign=balanced('foreign');
     const count=arr=>({偏利多:arr.filter(x=>x.impact==='偏利多').length,偏利空:arr.filter(x=>x.impact==='偏利空').length,中性:arr.filter(x=>x.impact==='中性').length});
-    const result={ok:domestic.length+foreign.length>0,domestic,foreign,
+    const result={ok:domestic.length+foreign.length>0,domestic,foreign,newsTop3:newsTopPicks(domestic,foreign,stocks),
       summary:{domestic:count(domestic),foreign:count(foreign)},
       fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),warnings,
       sources:NEWS_SOURCES.map(x=>x.source),
