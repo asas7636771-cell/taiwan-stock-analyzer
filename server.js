@@ -367,34 +367,89 @@ async function board(data,unlocked=false,owner=false){
   await misBatch([...shownDaily,...cats.flatMap(c=>c.items)]);const ms=marketStatus();return{unlocked:true,free:true,owner:!!owner,marketStatus:ms,dataDateLabel:'收盤資料日期 上市 '+(data.dataDates?.['上市']||'未知')+'／上櫃 '+(data.dataDates?.['上櫃']||'未知')+(ms.isOpen?'；盤中另顯示MIS約5秒延遲行情':'；目前'+ms.label+'，顯示最近交易日收盤')+'；抓取時間 '+taipeiDateStr(new Date(data.fetchedAt))+' '+taipeiTimeStr(new Date(data.fetchedAt))+'（台北）',paywall:null,daily3:shownDaily,daily3Meta:dailyMeta,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,dataDates:data.dataDates,universe:data.universe,fetchedAt:data.fetchedAt,warnings:data.warnings,
     rule:'完全免費使用：註冊後每日最多3支（允許0支、不降門檻）、精選12與搜尋分析全部開放。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買；非投資建議、不保證獲利。'};
 }
+// MIS 盤中行情：官方公開介面偶爾回 502/HTML 或逾時，必須重試＋分批；
+// 且盤中 z（最近成交價）常為「-」，實際成交價在 trade.z，兩者都要看，
+// 否則會把昨收誤顯示為盤中價。查不到就誠實標失敗/未知，不拿昨收冒充。
+async function fetchMIS(exList){
+  const ex=exList.join('|');
+  const url='https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(ex)+'&json=1&delay=0&_='+Date.now();
+  let lastErr=null;
+  for(let attempt=0;attempt<3;attempt++){
+    const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+    try{
+      const r=await fetch(url,{signal:c.signal,headers:{
+        'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+        'Accept':'application/json, text/javascript, */*; q=0.01',
+        'Accept-Language':'zh-TW,zh;q=0.9',
+        'Referer':'https://mis.twse.com.tw/stock/index.jsp',
+        'X-Requested-With':'XMLHttpRequest'}});
+      const text=await r.text();
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      let j;try{j=JSON.parse(text.trim())}catch(e){throw new Error('MIS回傳非JSON')}
+      if(!j||!Array.isArray(j.msgArray))throw new Error('MIS回傳無msgArray');
+      return j.msgArray;
+    }catch(e){lastErr=e;if(attempt<2)await new Promise(r=>setTimeout(r,800*(attempt+1)))}
+    finally{clearTimeout(t)}
+  }
+  throw lastErr||new Error('MIS抓取失敗');
+}
+const misEx=s=>(s.market==='上櫃'?'otc_':'tse_')+s.code+'.tw';
+// 盤中成交價：z 優先，z 為「-」時用 trade.z；都沒有回 null（尚未成交/未知）
+const misPrice=r=>num(r&&r.z)??num(r&&r.trade&&r.trade.z);
+function misQuote(r){
+  const price=misPrice(r),prev=num(r.y),today=taipeiDateStr().replace(/-/g,''),isToday=r.d===today;
+  return{price,lastPrice:price,open:num(r.o),high:num(r.h),low:num(r.l),prevClose:prev,
+    volumeLots:num(r.v),time:(r.trade&&r.trade.t)||r.t||null,quoteTime:r.t||null,
+    date:rocDate(r.d),dateRaw:r.d||null,isToday,
+    change:(price!=null&&prev!=null)?round(price-prev):null,
+    changePct:(price!=null&&prev)?round((price-prev)/prev*100):null};
+}
 async function misStock(code){
   for(const [pre,market] of [['tse_','上市'],['otc_','上櫃']]){
-    try{const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(pre+code+'.tw')+'&json=1&delay=0',8000);
-      const r=j.msgArray&&j.msgArray[0];if(r&&r.n){const s={code,name:r.n,market,date:r.d,open:num(r.o),high:num(r.h),low:num(r.l),close:num(r.z)||num(r.y),change:(num(r.z)&&num(r.y))?round(num(r.z)-num(r.y)):null,volume:num(r.v)?num(r.v)*1000:null};return enrich(s)}}catch(e){}
+    try{const rows=await fetchMIS([pre+code+'.tw']);const r=rows[0];
+      if(r&&r.n&&r.c===code){const q=misQuote(r);
+        const s={code,name:r.n,market,date:r.d,open:q.open,high:q.high,low:q.low,
+          close:q.price??q.prevClose,change:q.change,volume:q.volumeLots?q.volumeLots*1000:null};
+        return enrich(s)}}catch(e){}
   }return null}
 const rtCache=new Map();
 async function realtime(s){
   const hit=rtCache.get(s.code);if(hit&&Date.now()-hit.at<15000)return hit.v;
   try{
-    const ex=(s.market==='上櫃'?'otc_':'tse_')+s.code+'.tw';
-    const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(ex)+'&json=1&delay=0',8000);
-    const r=j.msgArray&&j.msgArray[0];if(!r)return null;
-    const price=num(r.z),prev=num(r.y),today=taipeiDateStr().replace(/-/g,''),isToday=r.d===today;
-    const v={price:price??prev,lastPrice:price,open:num(r.o),high:num(r.h),low:num(r.l),prevClose:prev,volumeLots:num(r.v),time:r.t||null,date:rocDate(r.d),dateRaw:r.d||null,isToday,
-      changePct:(price&&prev)?round((price-prev)/prev*100):null,fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),delaySecondsApprox:5,
-      isRealtime:price!=null&&isToday,marketStatus:marketStatus(),
-      note:(price!=null&&isToday)?'盤中MIS公開行情（約5秒延遲，行情時間 '+(r.t||'未知')+'，抓取 '+taipeiTimeStr()+'；不是即時下單行情）':'非今日盤中價，顯示最近交易日收盤參考（資料日期 '+(rocDate(r.d)||'未知')+'；不是即時下單行情）'};
+    const rows=await fetchMIS([misEx(s)]);
+    const r=rows.find(x=>x.c===s.code)||rows[0];if(!r)throw new Error('MIS無此股資料');
+    const q=misQuote(r);
+    const v={...q,price:q.price??(q.isToday?null:q.prevClose),
+      fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),delaySecondsApprox:5,
+      isRealtime:q.price!=null&&q.isToday,marketStatus:marketStatus(),
+      note:(q.price!=null&&q.isToday)?'盤中MIS公開行情（約5秒延遲，成交時間 '+(q.time||'未知')+'，抓取 '+taipeiTimeStr()+'；不是即時下單行情）'
+        :q.isToday?'今日尚無成交價（MIS未回成交價），不拿昨收冒充盤中價；昨收 '+(q.prevClose??'未知')+' 元（不是即時下單行情）'
+        :'非今日盤中價，顯示最近交易日收盤參考（資料日期 '+(q.date||'未知')+'；不是即時下單行情）'};
     rtCache.set(s.code,{at:Date.now(),v});return v;
-  }catch(e){return{error:'MIS行情抓取失敗：'+e.message,note:'顯示證交所／櫃買收盤統計（資料日期 '+(rocDate(s.date)||'未知')+'），不是即時下單行情',fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),marketStatus:marketStatus()}}
+  }catch(e){
+    if(hit)return{...hit.v,stale:true,note:'MIS本次抓取失敗（'+e.message+'），顯示上次成功行情（抓取 '+(hit.v.fetchedAtTaipei||'未知')+'），不是即時下單行情'};
+    return{error:'MIS行情抓取失敗：'+e.message,note:'MIS抓取失敗，顯示證交所／櫃買收盤統計（資料日期 '+(rocDate(s.date)||'未知')+'），不是即時下單行情',fetchedAtTaipei:taipeiDateStr()+' '+taipeiTimeStr(),marketStatus:marketStatus()}}
 }
 async function misBatch(items){
   const list=items.filter(Boolean);if(!list.length)return items;
-  try{const ex=list.map(s=>(s.market==='上櫃'?'otc_':'tse_')+s.code+'.tw').join('|');
-    const j=await fetchJSON('https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch='+encodeURIComponent(ex)+'&json=1&delay=0',8000);
-    const today=taipeiDateStr().replace(/-/g,'');
-    for(const r of (j.msgArray||[])){const s=list.find(x=>x.code===r.c);if(!s)continue;const price=num(r.z),prev=num(r.y);
-      s.intraday={price:price??prev,lastPrice:price,changePct:(price&&prev)?round((price-prev)/prev*100):null,time:r.t||null,date:rocDate(r.d),isToday:r.d===today,volumeLots:num(r.v),note:(price!=null&&r.d===today)?'盤中MIS約5秒延遲':'最近交易日收盤參考'};}
-  }catch(e){for(const s of list)s.intraday={error:'MIS抓取失敗',note:'顯示收盤統計'}}
+  // 同代號可能同時出現在每日3支與精選，全部都要補上盤中價
+  const byCode=new Map();for(const s of list){if(!byCode.has(s.code))byCode.set(s.code,[]);byCode.get(s.code).push(s)}
+  const uniq=[...byCode.values()].map(g=>g[0]);
+  const chunks=[];for(let i=0;i<uniq.length;i+=5)chunks.push(uniq.slice(i,i+5));
+  await Promise.all(chunks.map(async chunk=>{
+    try{
+      const rows=await fetchMIS(chunk.map(misEx));
+      const seen=new Set();
+      for(const r of rows){const group=byCode.get(r.c);if(!group)continue;seen.add(r.c);
+        const q=misQuote(r);
+        const intraday={price:q.price,lastPrice:q.price,changePct:q.changePct,change:q.change,
+          open:q.open,high:q.high,low:q.low,prevClose:q.prevClose,
+          time:q.time,quoteTime:q.quoteTime,date:q.date,isToday:q.isToday,volumeLots:q.volumeLots,
+          note:(q.price!=null&&q.isToday)?'盤中MIS約5秒延遲':q.isToday?'今日尚無成交價（未知）':'最近交易日收盤參考'};
+        for(const s of group)s.intraday=intraday;}
+      for(const s of chunk)if(!seen.has(s.code))for(const x of byCode.get(s.code))x.intraday={error:'MIS無此股資料',note:'顯示收盤統計'};
+    }catch(e){for(const s of chunk)for(const x of byCode.get(s.code))x.intraday={error:'MIS抓取失敗：'+e.message,note:'顯示收盤統計'}}
+  }));
   return items;
 }
 
