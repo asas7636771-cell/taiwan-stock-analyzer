@@ -1,5 +1,5 @@
 <!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>平民股選｜三優勢三劣勢</title><meta name="description" content="完全免費使用：每日3支、精選12與搜尋分析全部開放"><meta name="theme-color" content="#0b1220"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="平民股選"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"><link rel="stylesheet" href="/style.css"></head>
-<body><header><div class="brand">📈 平民股選</div><div class="sub">完全免費使用・每日3支與精選12全部開放</div>
+<body><header><div class="brand">📈 平民股選</div><div class="sub">完全免費使用・每日最多3支（允許0支）與精選12全部開放</div>
 <div id="accountBar" class="account"></div><div class="installRow"><button id="installBtn" type="button">📲 下載至桌面（安裝 App）</button><span id="installHint" class="hint">安裝後桌面會出現「平民股選」圖示，點開像 App 全螢幕，不用再開瀏覽器找網址。</span></div><div id="installSteps" class="installSteps" hidden><b>安卓手機安裝步驟（一步一步）：</b><ol><li>用 Chrome 開這個網站（不要用 LINE／FB 內建瀏覽器）。</li><li>點上面藍色「下載至桌面」按鈕。</li><li>跳出安裝視窗時，點「安裝」。</li><li>等幾秒，回到手機桌面，就會看到「平民股選」圖示。</li><li>以後直接點桌面圖示開啟，全螢幕像 App 一樣。</li></ol><p class="hint">如果點按鈕沒跳出安裝視窗：點 Chrome 右上角「⋮」→「安裝應用程式」或「加到主畫面」→「安裝」，一樣可以。iPhone：用 Safari 開，點下方「分享」→「加入主畫面」。</p></div><nav class="tabs"><button id="tabAnalysis" class="tab active" type="button">📈 分析頁面</button><button id="tabAdmin" class="tab" type="button">👑 站長頁面</button></nav></header>
 <main>
 <div id="pageAdmin" hidden><section id="adminPanel" class="paywall"><h2>👑 站長後台 <span class="hint">站長操作給誰會員</span></h2>
@@ -17,18 +17,20 @@
 </div>
 <div id="adminMsg" class="status"></div><p class="hint">👑 本站完全免費使用，註冊後全部開放。</p></section></div>
 <div id="pageAnalysis"><div class="search" id="searchBox" hidden><input id="q" inputmode="search" placeholder="輸入代號或名稱，邊打邊搜（例：2330、台積電、0050）" autocomplete="off" enterkeyhint="search"><button id="go">分析</button></div><div id="results"></div><div id="status" class="status">正在掃描上市櫃公開資料…</div><section id="authGate" class="paywall"><h2>註冊後才看得到股票分析</h2>
-<p>每日研究清單 3 支最平民股票、三優勢三劣勢與為什麼、觀察價與停損。完全免費使用，註冊後每日3支、精選12與搜尋分析全部開放。非投資建議、不保證獲利。</p>
+<p>每日研究清單最多3支（允許0支、不降門檻）最平民股票、三優勢三劣勢與為什麼、觀察價與停損。完全免費使用，註冊後每日最多3支、精選12與搜尋分析全部開放。非投資建議、不保證獲利。</p>
 <p class="hint">目前是本機帳號：帳號只存在這台手機／瀏覽器，密碼只存雜湊、不傳送、不存明碼；換手機或清除瀏覽器資料需重新註冊。正式會員驗證之後接後端。</p>
 <div class="payrow"><input id="authEmail" type="email" placeholder="Email" autocomplete="email"></div>
 <div class="payrow"><input id="authPassword" type="password" placeholder="密碼（至少6字）" autocomplete="current-password"></div>
 <div class="payrow"><button id="registerBtn">免費註冊</button><button id="loginBtn">登入</button></div>
 <div id="authMsg" class="status"></div></section>
 <div id="memberContent" hidden>
-<section><h2>🏆 新聞統整最有優勢3張 <span class="hint">新聞分析後統整：依新聞利多影響、優勢證據、制度分、平民價綜合挑3支，不是保證賺</span></h2><div id="newsTop3" class="board"><p class="hint">正在統整今日台灣與外國新聞…</p></div><div id="newsTop3Note" class="status"></div></section>
+<section id="majorRiskSection" hidden><h2>🚨 重大風險獨立提示 <span class="hint">戰爭／崩盤／違約／制裁等先看這裡，不要只看統整3張就追</span></h2><div id="majorRisks"></div></section>
+<section><h2>🏆 新聞統整最有優勢（最多3張，允許0張） <span class="hint">新聞分析後統整：依新聞利多影響、優勢證據、制度分、平民價綜合挑最多3支；不足就少列、0張就顯示0張，不降門檻，不是保證賺</span></h2><div id="newsTop3" class="board"><p class="hint">正在統整今日台灣與外國新聞…</p></div><div id="newsTop3Note" class="status"></div></section>
 <section class="paywall"><h2>✅ 完全免費使用</h2><p>每日3支、精選12、搜尋任一股票深度分析全部開放。非投資建議、不保證獲利。</p></section>
-<section><h2>⭐ 每日研究清單 3 支最平民股票 <span class="hint">完全免費・10–300 元・一張 30 萬內・證據完整才入選，不是保證賺</span></h2><div id="daily3" class="board"></div></section>
+<section><h2>⭐ 每日研究清單最平民股票（最多3支，允許0支） <span class="hint">完全免費・10–300 元・一張 30 萬內・證據完整才入選；不足3支不硬湊、0支不降門檻，不是保證賺</span></h2><div id="daily3" class="board"></div></section>
 <section><h2>📰 每日新聞・每日外國新聞 <span class="hint">分析對台股影響：利多／利空／中性、影響產業，標來源與日期</span></h2><div id="newsBox" class="newsgrid"><div class="cat"><h3>🇹🇼 每日新聞（台灣）</h3><p>載入中…</p></div><div class="cat"><h3>🌍 每日外國新聞</h3><p>載入中…</p></div></div><div id="newsNote" class="status"></div></section>
 <section><h2>今日精選 <span class="hint">完全免費・10–300 元・避開天價股</span></h2><div id="board" class="board"></div></section>
+<section><h2>🗂️ 歷史名單 <span class="hint">保存每日與新聞統整快照，只是當時研究清單，不代表之後漲跌</span></h2><div id="historyBox"><p class="hint">載入中…</p></div><div id="historyNote" class="status"></div></section>
 <section id="detail"><h2>自動分析</h2><div id="analysis" class="card">載入中…</div></section>
 </div></div><footer><p>© 2026 平民股選 版權所有，未經授權不得複製轉載。</p><p>資料來源：證交所／櫃買中心公開資料、MIS 行情與免費公開新聞 RSS（中央社、自由時報財經、BBC Business、CNBC、美國聯準會）（盤中約5秒延遲，不是即時下單行情；離線時顯示上次資料並標保存時間與資料日期）。精選是值得研究，不是叫你買；非投資建議、不保證獲利。</p></footer></main>
 <script src="/app.js"></script></body></html>

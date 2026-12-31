@@ -128,3 +128,7 @@ footer{color:#8496b5;font-size:13px;line-height:1.7;padding:26px 0 8px}
   .govnum{font-size:34px}
   button{font-size:15px}
 }
+
+.majorrisk{background:rgba(239,68,68,.14);border:1.5px solid #ef4444;border-radius:16px;padding:14px;margin:10px 0;line-height:1.65}
+.majorrisk a{color:#fff;text-decoration:none}.majorrisk a:hover{text-decoration:underline}
+.historyrow{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:13px;margin:10px 0;line-height:1.65}
