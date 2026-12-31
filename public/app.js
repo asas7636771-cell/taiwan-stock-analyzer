@@ -79,7 +79,25 @@ function newsItemHTML(n){const badge=n.impact==='偏利多'?'newsgood':n.impact=
   <div class="hint">${esc(n.source)}｜${esc(n.publishedTaipei||'未知')}（台北）</div>
   ${n.summary?`<p>${esc(n.summary)}</p>`:''}
   <div class="reason"><b>影響產業：</b>${esc((n.industries||['影響產業未知']).join('、'))}<br><b>為什麼：</b>${esc(n.why||'未知')}<br><b>影響哪幾張股票（點看詳細）：</b></div>${stockHTML}</article>`}
-function renderNews(n,offlineNote=''){window._news=n;refreshDailyNews();
+function renderNewsTop3(n,offlineNote=''){
+  const box=$('newsTop3'),note=$('newsTop3Note');if(!box)return;
+  const top=n&&n.newsTop3;
+  if(!top||!Array.isArray(top.items)){
+    box.innerHTML='<p class="hint">新聞統整查不到，標未知，不亂列。請稍後重新整理。</p>';
+    if(note)note.textContent=offlineNote||'';return;
+  }
+  box.innerHTML=top.items.length?top.items.map(s=>`<button class="pick newstop" onclick="analyze('${esc(s.code)}',true)"><b>🏆 第${s.rank}名 ${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.close)} 元</span>
+  <div>${pct(s.changePct)}・${esc(s.market)}${s.industry?'・'+esc(s.industry):''}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・統整分 ${fmt(s.totalScore,1)}</div>
+  <div class="badges"><span class="badge badge-up">📰 利多 ${s.newsCounts.pos} 則${s.newsCounts.posDirect?'（直接提到 '+s.newsCounts.posDirect+'）':''}</span><span class="badge ${s.newsCounts.neg?'badge-down':'badge-mid'}">利空 ${s.newsCounts.neg} 則</span><span class="badge ${s.newsDirection&&s.newsDirection.includes('利多占優')?'badge-up':'badge-warn'}">${esc(s.newsDirection||'方向未知')}</span>${govBadge(s)} ${qualityBadge(s)}</div>
+  <div class="reason"><b>分數怎麼來：</b>新聞利多影響 ${fmt(s.scoreBreakdown.news,1)}/40＋優勢證據 ${fmt(s.scoreBreakdown.evidence,1)}/25＋制度證據 ${fmt(s.scoreBreakdown.governance,1)}/20＋平民價 ${fmt(s.scoreBreakdown.affordable,1)}/15<br>
+  <b>為什麼相對有優勢：</b><br>${(s.why||[]).map(x=>'・'+esc(x)).join('<br>')}<br>
+  <b>相關新聞：</b><br>${(s.newsItems||[]).map(x=>'・'+esc(x.impact)+'｜'+esc(x.title)+'（'+esc(x.source)+'）').join('<br>')||'未知'}<br>
+  <b>觀察區間參考價：</b>${fmt(s.watchPrice)} 元附近・<b>風險參考價：</b>${fmt(s.stopLoss)} 元<br>
+  <b>風險：</b>${esc(s.risk)}<br><b>${esc(s.noBuy)}</b><br><b>🏛️ 點這張看制度／責任制／行情與三優勢三劣勢</b></div></button>`).join('')
+    :'<p>今日新聞統整後，沒有符合平民價、優勢證據與利多門檻的股票，寧缺勿濫，不硬湊。</p>';
+  if(note)note.textContent=(offlineNote?offlineNote+' ':'')+(top.rule||'')+(top.note?' '+top.note:'');
+}
+function renderNews(n,offlineNote=''){window._news=n;refreshDailyNews();renderNewsTop3(n,offlineNote);
   const col=(title,items)=>`<div class="cat"><h3>${title}</h3>${items&&items.length?items.map(newsItemHTML).join(''):'<p>目前查不到新聞，標未知，不編造。請稍後重新整理。</p>'}</div>`;
   $('newsBox').innerHTML=col('🇹🇼 每日新聞（台灣）',n.domestic)+col('🌍 每日外國新聞',n.foreign);
   const s=n.summary||{};const fmtCount=c=>c?`偏利多 ${c['偏利多']||0}・偏利空 ${c['偏利空']||0}・中性 ${c['中性']||0}`:'未知';
@@ -89,7 +107,7 @@ async function loadNews(){
   try{const n=await api('/api/news');saveCache('pingminLastNews',n);renderNews(n);}
   catch(e){const c=loadCache('pingminLastNews');
     if(c&&c.data)renderNews(c.data,'⚠️ 新聞讀取失敗，顯示上次新聞（保存於 '+c.savedAtTaipei+' 台北，不是最新新聞）。');
-    else{$('newsBox').innerHTML='<div class="cat"><h3>🇹🇼 每日新聞（台灣）</h3><p>查不到，標未知，不編造新聞。</p></div><div class="cat"><h3>🌍 每日外國新聞</h3><p>查不到，標未知，不編造新聞。</p></div>';$('newsNote').textContent='新聞讀取失敗：'+e.message;}}
+    else{renderNewsTop3(null,'新聞讀取失敗，統整結果未知，不亂列。');$('newsBox').innerHTML='<div class="cat"><h3>🇹🇼 每日新聞（台灣）</h3><p>查不到，標未知，不編造新聞。</p></div><div class="cat"><h3>🌍 每日外國新聞</h3><p>查不到，標未知，不編造新聞。</p></div>';$('newsNote').textContent='新聞讀取失敗：'+e.message;}}
 }
 async function loadBoard(){
   loadNews();try{const b=await api('/api/board');saveCache('pingminLastBoard',b);renderBoard(b);}
