@@ -33,10 +33,39 @@ async function api(p){const headers={};if(session())headers['x-user-email']=sess
 function pct(v){if(v==null)return'—';return `<span class="${v>=0?'up':'down'}">${v>=0?'▲':'▼'} ${Math.abs(v).toFixed(2)}%</span>`}
 const saveCache=(k,v)=>{try{localStorage.setItem(k,JSON.stringify({savedAt:new Date().toISOString(),savedAtTaipei:new Date().toLocaleString('zh-TW',{timeZone:'Asia/Taipei',hour12:false}),data:v}))}catch(e){}};
 const loadCache=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch{return null}};
+
+const govBadge=s=>{const g=s.gov;if(!g||g.score==null||g.completeness<50)return '<span class="badge badge-unknown">🏛️ 制度證據不足（未知）</span>';
+  const cls=g.score>=80?'badge-good':g.score>=60?'badge-mid':'badge-warn';
+  return `<span class="badge ${cls}">🏛️ 制度證據分 ${g.score}・完整度 ${g.completeness}%</span>`};
+const qualityBadge=s=>{const q=s.quality;if(s.anomalies&&s.anomalies.length)return `<span class="badge badge-bad">⛔ 異常攔截：${esc(s.anomalies.join('；'))}</span>`;
+  if(!q)return '';return `<span class="badge ${q.completeness>=80?'badge-good':'badge-mid'}">資料完整度 ${q.completeness}%・${esc(q.level)}</span>`};
+function newsImpactHTML(ni){
+  if(!ni||ni.status==='loading')return '<span class="badge badge-unknown">📰 新聞影響載入中…</span>';
+  if(ni.status==='none')return '<span class="badge badge-unknown">📰 今日新聞未直接提到（未知，不亂猜）</span>';
+  const cls=ni.label.includes('利多')?'badge-up':ni.label.includes('利空')?'badge-down':'badge-mid';
+  const titles=(ni.items||[]).slice(0,2).map(x=>`${esc(x.impact)}｜${esc(x.title)}（${esc(x.source)}）`).join('<br>');
+  return `<span class="badge ${cls}">📰 ${esc(ni.label)}（利多 ${ni.counts['偏利多']}・利空 ${ni.counts['偏利空']}・中性 ${ni.counts['中性']}）</span>${titles?'<div class="newstitles">'+titles+'</div>':''}`;
+}
+function clientNewsImpact(code){
+  const n=window._news;if(!n)return null;
+  const all=[...(n.domestic||[]),...(n.foreign||[])];
+  const hits=all.filter(x=>(x.affectedStocks||[]).some(y=>y.code===code));
+  const counts={'偏利多':hits.filter(x=>x.impact==='偏利多').length,'偏利空':hits.filter(x=>x.impact==='偏利空').length,'中性':hits.filter(x=>x.impact==='中性').length};
+  if(!hits.length)return{status:'none',label:'今日新聞未直接提到',counts,items:[]};
+  return{status:'hit',label:counts['偏利多']>counts['偏利空']?'新聞偏利多':counts['偏利空']>counts['偏利多']?'新聞偏利空':'新聞中性/方向未明',counts,
+    items:hits.slice(0,3).map(x=>({title:x.title,source:x.source,impact:x.impact}))};
+}
+function refreshDailyNews(){
+  document.querySelectorAll('[data-news-for]').forEach(el=>{
+    const ni=clientNewsImpact(el.getAttribute('data-news-for'));
+    if(ni)el.innerHTML=newsImpactHTML(ni);
+  });
+}
+
 async function renderBoard(b,offlineNote=''){
     $('status').textContent=(offlineNote?offlineNote+'｜':'')+`📅 ${b.dataDateLabel||('資料日期 '+(b.dataDate||'—'))}｜已掃描 ${b.screened} 檔，精選 ${b.total} 支｜異常值已排除於每日3支與精選｜${b.rule}`+(b.warnings?.length?'｜注意：'+b.warnings.join('；'):'');
-    $('daily3').innerHTML=(b.daily3||[]).map((s,i)=>`<button class="pick daily" onclick="analyze('${esc(s.code)}',true)"><b>${i+1}. ${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.intraday?.isToday?s.intraday.price:s.close)} 元</span><div>${pct(s.intraday?.isToday?s.intraday.changePct:s.changePct)}・${s.intraday?.isToday?'盤中MIS約5秒延遲 '+esc(s.intraday.time||''):'收盤 '+esc(s.date||'')}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・綜合 ${s.composite}</div><div class="reason"><b>為什麼相對有利：</b>${esc(s.whyProfit)}<br><b>觀察區間參考價：</b>${fmt(s.watchPrice)} 元附近<br><b>風險參考價／風險：</b>${esc(s.risk)}<br><b>什麼情況不買：</b>${esc(s.noBuy)}<br><b>🏛️ 點這張看這間公司制度／治理、責任制、行情與優勢劣勢</b></div></button>`).join('')||'<p>今天沒有符合嚴格條件的平民股，寧缺勿濫。</p>';
-    $('board').innerHTML=b.categories.map(c=>`<div class="cat"><h3>${esc(c.title)}</h3><p>${esc(c.desc)}</p>${c.items.map(s=>`<button class="pick" onclick="analyze('${esc(s.code)}',true)"><b>${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.intraday?.isToday?s.intraday.price:s.close)} 元</span><div>${pct(s.intraday?.isToday?s.intraday.changePct:s.changePct)}・${s.intraday?.isToday?'盤中MIS約5秒延遲':'收盤'}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・體質 ${s.score}</div><div class="reason">${esc(s.reason)}<br><b>🏛️ 點這張看這間公司制度／治理</b></div></button>`).join('')||'<p>目前沒有符合條件的股票</p>'}</div>`).join('');
+    $('daily3').innerHTML=(b.daily3||[]).map((s,i)=>`<button class="pick daily" onclick="analyze('${esc(s.code)}',true)"><b>${i+1}. ${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.intraday?.isToday?s.intraday.price:s.close)} 元</span><div>${pct(s.intraday?.isToday?s.intraday.changePct:s.changePct)}・${s.intraday?.isToday?'盤中MIS約5秒延遲 '+esc(s.intraday.time||''):'收盤 '+esc(s.date||'')}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・綜合 ${s.composite}</div><div class="badges">${govBadge(s)} ${qualityBadge(s)}</div><div class="newsimpact" data-news-for="${esc(s.code)}">${newsImpactHTML(clientNewsImpact(s.code)||s.newsImpact)}</div><div class="reason"><b>為什麼相對有利：</b>${esc(s.whyProfit)}<br><b>觀察區間參考價：</b>${fmt(s.watchPrice)} 元附近<br><b>風險參考價／風險：</b>${esc(s.risk)}<br><b>什麼情況不買：</b>${esc(s.noBuy)}<br><b>🏛️ 點這張看這間公司制度／治理、責任制、行情與優勢劣勢</b></div></button>`).join('')||'<p>今天沒有符合嚴格條件的平民股，寧缺勿濫。</p>';
+    $('board').innerHTML=b.categories.map(c=>`<div class="cat"><h3>${esc(c.title)}</h3><p>${esc(c.desc)}</p>${c.items.map(s=>`<button class="pick" onclick="analyze('${esc(s.code)}',true)"><b>${esc(s.code)} ${esc(s.name)}</b><span class="price">${fmt(s.intraday?.isToday?s.intraday.price:s.close)} 元</span><div>${pct(s.intraday?.isToday?s.intraday.changePct:s.changePct)}・${s.intraday?.isToday?'盤中MIS約5秒延遲':'收盤'}・一張約 ${(s.lotCost/10000).toFixed(1)} 萬・體質 ${s.score}</div><div class="badges">${govBadge(s)}</div><div class="reason">${esc(s.reason)}<br><b>🏛️ 點這張看這間公司制度／治理</b></div></button>`).join('')||'<p>目前沒有符合條件的股票</p>'}</div>`).join('');
     const first=(b.daily3||[])[0]||b.categories.flatMap(c=>c.items)[0];if(first)await analyze(first.code,false);
 }
 
@@ -50,7 +79,7 @@ function newsItemHTML(n){const badge=n.impact==='偏利多'?'newsgood':n.impact=
   <div class="hint">${esc(n.source)}｜${esc(n.publishedTaipei||'未知')}（台北）</div>
   ${n.summary?`<p>${esc(n.summary)}</p>`:''}
   <div class="reason"><b>影響產業：</b>${esc((n.industries||['影響產業未知']).join('、'))}<br><b>為什麼：</b>${esc(n.why||'未知')}<br><b>影響哪幾張股票（點看詳細）：</b></div>${stockHTML}</article>`}
-function renderNews(n,offlineNote=''){
+function renderNews(n,offlineNote=''){window._news=n;refreshDailyNews();
   const col=(title,items)=>`<div class="cat"><h3>${title}</h3>${items&&items.length?items.map(newsItemHTML).join(''):'<p>目前查不到新聞，標未知，不編造。請稍後重新整理。</p>'}</div>`;
   $('newsBox').innerHTML=col('🇹🇼 每日新聞（台灣）',n.domestic)+col('🌍 每日外國新聞',n.foreign);
   const s=n.summary||{};const fmtCount=c=>c?`偏利多 ${c['偏利多']||0}・偏利空 ${c['偏利空']||0}・中性 ${c['中性']||0}`:'未知';
@@ -97,7 +126,7 @@ async function analyze(code,scroll=true){
     $('analysis').innerHTML=`
     <div class="hero"><div><h3>${esc(a.code)} ${esc(a.name)}</h3><div>${esc(a.market)}${a.industry?'・'+esc(a.industry):''}${a.isETF?'・ETF':''}</div>
     <div class="bigprice">${fmt(price)} 元 ${pct(a.changePct)}</div><div>${esc(rt.note||'收盤統計')}${rt.time?'・行情時間 '+esc(rt.time):''}${rt.fetchedAtTaipei?'・抓取 '+esc(rt.fetchedAtTaipei):''}｜一張約 ${((price*1000)/10000).toFixed(1)} 萬元</div>
-    <p><b>結論：</b>${esc(a.verdict)}</p></div><div class="score" style="--p:${a.scores.total}"><span>${a.scores.total}</span></div></div>
+    <p><b>結論：</b>${esc(a.verdict)}</p><div class="badges">${govBadge(a)} ${qualityBadge(a)}</div></div><div class="score" style="--p:${a.scores.total}"><span>${a.scores.total}</span></div></div>
     <div class="metrics">${[['開盤',a.open],['最高',a.high],['最低',a.low],['成交量(張)',a.volume?Math.round(a.volume/1000):null],['本益比',a.pe],['殖利率%',a.yield],['股價淨值比',a.pb],['月營收年增%',a.revYoY],['累計營收年增%',a.revCumYoY],['收盤位置%',a.closePos]].map(([k,v])=>`<div class="metric"><small>${k}</small><div>${fmt(v)}</div></div>`).join('')}</div>
     ${detailHTML(a)}
     <h3>四面向判讀</h3>${dims.map(([k,v])=>`<div class="dim"><span>${k}</span><div class="bar"><i style="width:${v}%"></i></div><b>${v}</b></div>`).join('')}
@@ -114,13 +143,26 @@ async function analyze(code,scroll=true){
     if(c&&c.data&&c.data.analysis&&c.data.analysis.code===code){$('analysis').innerHTML='<p>⚠️ 離線／讀取失敗，顯示上次分析（保存於 '+esc(c.savedAtTaipei)+' 台北，資料日期 '+esc(c.data.dataDate||'未知')+'，不是即時行情）。重新連線後請重新整理。</p>';}
     else $('analysis').textContent='分析失敗：'+e.message}
 }
+const searchCache=new Map();let searchAbort=null,searchTimer=null,searchSeq=0;
 async function search(){
-  const q=$('q').value.trim();if(!q)return;
-  try{const {items}=await api('/api/search?q='+encodeURIComponent(q));
-    $('results').innerHTML=items.length?items.map(s=>`<button class="result" onclick="analyze('${esc(s.code)}',true)">${esc(s.code)} ${esc(s.name)}・${esc(s.market)}・${fmt(s.close)} 元・🏛️ 點看公司制度</button>`).join(''):'<p>找不到，請確認代號或名稱。</p>';
-  }catch(e){$('results').textContent='搜尋失敗：'+e.message}
+  const q=$('q').value.trim();if(!q){$('results').innerHTML='';return}
+  if(searchCache.has(q))return renderSearch(searchCache.get(q));
+  const seq=++searchSeq;
+  if(searchAbort)searchAbort.abort();
+  searchAbort=new AbortController();
+  $('results').innerHTML='<p class="hint">搜尋中…</p>';
+  try{const headers={};if(session())headers['x-user-email']=session();
+    const r=await fetch('/api/search?q='+encodeURIComponent(q),{headers,signal:searchAbort.signal});
+    const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'搜尋失敗');
+    if(seq!==searchSeq)return;
+    searchCache.set(q,j.items||[]);if(searchCache.size>50)searchCache.delete(searchCache.keys().next().value);
+    renderSearch(j.items||[]);
+  }catch(e){if(e.name==='AbortError')return;$('results').textContent='搜尋失敗：'+e.message}
 }
-$('registerBtn').onclick=register;$('loginBtn').onclick=login;$('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('go').onclick=search;$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});
+function renderSearch(items){
+  $('results').innerHTML=items.length?items.map(s=>`<button class="result" onclick="analyze('${esc(s.code)}',true)"><span class="resultmain"><b>${esc(s.code)} ${esc(s.name)}</b><small>${esc(s.market)}${s.industry?'・'+esc(s.industry):''}・🏛️ 點看公司制度</small></span><span class="resultprice">${fmt(s.close)} 元<br>${pct(s.changePct)}</span>${s.anomalies&&s.anomalies.length?'<span class="badge badge-bad">⛔ 異常攔截</span>':govBadge(s)}</button>`).join(''):'<p>找不到，請確認代號或名稱。</p>';
+}
+$('registerBtn').onclick=register;$('loginBtn').onclick=login;$('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')login()});$('go').onclick=search;$('q').addEventListener('keydown',e=>{if(e.key==='Enter')search()});$('q').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(search,250)});
 window.analyze=analyze;if(renderAuth()){loadBoard()}
 // 站長後台
 const adminCodeStored=()=>sessionStorage.getItem('stockAdminCode')||'';
