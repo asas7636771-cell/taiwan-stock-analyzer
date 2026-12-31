@@ -5,7 +5,23 @@ body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans TC","PingF
 header{position:sticky;top:0;z-index:30;background:rgba(10,17,32,.92);backdrop-filter:blur(10px);padding:14px 16px calc(12px + env(safe-area-inset-bottom,0px));border-bottom:1px solid var(--line)}
 header>*{max-width:1080px;margin-left:auto;margin-right:auto}
 .brand{font-size:26px;font-weight:900;letter-spacing:.5px}
-.sub{color:var(--muted);margin:2px 0 10px;font-size:14px}
+.sub{color:var(--muted);margin:2px 0 0;font-size:14px}
+.headerTop{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.headerTitle{min-width:0}
+.menuBtn{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 16px;background:var(--panel2);border:1px solid #33466b;color:var(--text);font-size:15px}
+.menuIcon{font-size:20px;line-height:1}
+.menuOverlay{position:fixed;inset:0;background:rgba(2,6,16,.62);z-index:60}
+.sideMenu{position:fixed;top:0;right:0;z-index:61;width:min(320px,86vw);height:100dvh;overflow-y:auto;background:#0f1930;border-left:1px solid var(--line);box-shadow:-16px 0 40px rgba(0,0,0,.45);padding:16px 16px calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(105%);transition:transform .25s ease;visibility:hidden}
+.sideMenu.open{transform:translateX(0);visibility:visible}
+.sideMenuHead{display:flex;align-items:center;justify-content:space-between;font-size:19px;margin-bottom:14px}
+.menuCloseBtn{min-height:40px;padding:0 14px;background:var(--panel2);border:1px solid #33466b;color:var(--text)}
+.sideNav{display:grid;gap:8px}
+.sideNavBtn{width:100%;text-align:left;background:var(--panel2);border:1px solid #33466b;color:var(--text);padding:0 16px}
+.sideNavBtn.active{background:var(--blue);border-color:var(--blue);color:#fff}
+.sideSection{margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
+.sideSection h3{margin:0 0 10px;font-size:16px}
+.sideFoot{margin-top:22px;line-height:1.65}
+body.menuOpen{overflow:hidden}
 main{max-width:1080px;margin:auto;padding:14px 14px calc(28px + env(safe-area-inset-bottom,0px))}
 h2{margin:26px 0 12px;font-size:21px;line-height:1.35}
 h3{line-height:1.4}
@@ -79,9 +95,6 @@ footer{color:#8496b5;font-size:13px;line-height:1.7;padding:26px 0 8px}
 #authGate button{flex:1;padding:12px}
 .adminrow{background:#121d33;border:1px solid #33466b;border-radius:14px;padding:12px;margin:10px 0;line-height:1.6}
 .adminrow code,#adminPanel code{font-size:17px;font-weight:900;color:#fbbf24;letter-spacing:1px}
-.tabs{display:flex;gap:8px;margin-top:12px}
-.tab{flex:1;padding:13px;background:var(--panel2);color:var(--muted);border:1px solid #33466b}
-.tab.active{background:var(--blue);color:#fff;border-color:var(--blue)}
 .detailsec{background:#0f1930;border:1px solid var(--line);border-radius:16px;padding:15px;margin:14px 0;line-height:1.65}
 .detailsec h3{margin:0 0 10px}
 .evlist{padding-left:20px}.evlist li{margin:12px 0}
@@ -94,10 +107,10 @@ footer{color:#8496b5;font-size:13px;line-height:1.7;padding:26px 0 8px}
 .govbreak{display:grid;gap:8px;margin:10px 0}
 .govrow{display:grid;grid-template-columns:1fr auto;gap:2px 12px;background:rgba(22,35,60,.65);border:1px solid rgba(36,52,83,.8);border-radius:12px;padding:9px 12px}
 .govrow small{grid-column:1/-1;color:var(--muted);line-height:1.55}
-.installRow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 auto 12px}
-#installBtn{padding:13px 20px;font-size:16px;background:#16a34a}
-#installBtn:disabled{background:#1e3a2f;color:#a7f3c9}
-.installSteps{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 16px;margin:0 auto 12px;line-height:1.8}
+#installBtn{width:100%;padding:0 16px;font-size:15px;background:#16a34a}
+#installBtn:disabled{background:#1e3a2f;color:#a7f3c9;cursor:default}
+#installHint{line-height:1.65;margin:10px 0 0}
+.installSteps{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:12px 0 0;line-height:1.75;font-size:14px}
 .installSteps ol{margin:8px 0;padding-left:22px}
 .newsgrid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 .newsitem{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:13px;margin:10px 0;line-height:1.6}

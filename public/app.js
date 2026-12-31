@@ -263,7 +263,7 @@ async function genMemberCode(){
     $('memberEmail').value='';await loadAdminCodes();
   }catch(e){$('adminMsg').textContent='❌ '+e.message}
 }
-function showPage(admin){$('pageAdmin').hidden=!admin;$('pageAnalysis').hidden=admin;$('tabAdmin').classList.toggle('active',admin);$('tabAnalysis').classList.toggle('active',!admin);window.scrollTo(0,0)}$('tabAnalysis').onclick=()=>showPage(false);$('tabAdmin').onclick=()=>showPage(true);
+function showPage(admin){$('pageAdmin').hidden=!admin;$('pageAnalysis').hidden=admin;document.querySelectorAll('[data-menu-page]').forEach(el=>el.classList.toggle('active',(el.getAttribute('data-menu-page')==='admin')===admin));window.scrollTo(0,0)}
 $('adminLoginBtn').onclick=adminLogin;
 $('adminCode').addEventListener('keydown',e=>{if(e.key==='Enter')adminLogin()});
 $('genCodeBtn').onclick=genMemberCode;
@@ -272,13 +272,28 @@ $('adminLogoutBtn').onclick=()=>{sessionStorage.removeItem('stockAdminCode');$('
 if(adminCodeStored()){$('adminLoginBox').hidden=true;$('adminTools').hidden=false}
 
 
+
+/* 旁邊選單（漢堡選單）：安裝提示收在這裡，首頁不放大綠色區塊 */
+function setMenu(open){
+  const menu=$('sideMenu'),overlay=$('menuOverlay'),btn=$('menuBtn');if(!menu)return;
+  menu.classList.toggle('open',open);menu.setAttribute('aria-hidden',String(!open));
+  if(overlay)overlay.hidden=!open;
+  if(btn)btn.setAttribute('aria-expanded',String(open));
+  document.body.classList.toggle('menuOpen',open);
+}
+if($('menuBtn'))$('menuBtn').onclick=()=>setMenu(true);
+if($('menuCloseBtn'))$('menuCloseBtn').onclick=()=>setMenu(false);
+if($('menuOverlay'))$('menuOverlay').onclick=()=>setMenu(false);
+document.addEventListener('keydown',e=>{if(e.key==='Escape')setMenu(false)});
+document.querySelectorAll('[data-menu-page]').forEach(el=>{el.onclick=()=>{showPage(el.getAttribute('data-menu-page')==='admin');setMenu(false)}});
+
 /* PWA：下載至桌面（安卓安裝 App） */
 let deferredInstallPrompt=null;
 const isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
 function renderInstall(){
   const btn=$('installBtn'),hint=$('installHint'),steps=$('installSteps');if(!btn)return;
-  if(isStandalone()){btn.textContent='✅ 已安裝，正在用 App 開啟';btn.disabled=true;if(hint)hint.textContent='你現在就是從桌面圖示開啟的，全螢幕 App 模式。';if(steps)steps.hidden=true;return}
-  btn.disabled=false;btn.textContent='📲 下載至桌面（安裝 App）';
+  if(isStandalone()){btn.textContent='✅ 已安裝（App 模式）';btn.disabled=true;if(hint)hint.textContent='你現在就是從桌面圖示開啟的，全螢幕 App 模式。';if(steps)steps.hidden=true;return}
+  btn.disabled=false;btn.textContent='下載至桌面（安裝 App）';
 }
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstallPrompt=e;renderInstall()});
 window.addEventListener('appinstalled',()=>{deferredInstallPrompt=null;renderInstall();const h=$('installHint');if(h)h.textContent='✅ 安裝完成！回到手機桌面點「平民股選」圖示開啟。'});
