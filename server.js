@@ -84,7 +84,7 @@ function enrich(s){
   s.closePos=(s.high>s.low)?round((s.close-s.low)/(s.high-s.low)*100,0):null;
   s.lotCost=s.close!=null?Math.round(s.close*1000):null;
   s.isETF=/^00/.test(s.code);
-  s.anomalies=anomalyReasons(s);s.score=score(s).total;
+  s.anomalies=anomalyReasons(s);s.warnings=dataWarnings(s);s.gov=governanceScore(s);s.quality=dataQuality(s);s.score=score(s).total;s._q=(s.code+' '+s.name+' '+(s.industry||'')+' '+s.market).toLowerCase();
   return s;
 }
 function score(s){
@@ -138,6 +138,49 @@ function signals(s){
   return{strengths:good.slice(0,3).map(({w,...x})=>x),weaknesses:bad.slice(0,3).map(({w,...x})=>x)};
 }
 
+// 制度證據分：只依公開證據計分，查不到=0分並降低完整度，不推測、不代表制度一定好
+function governanceScore(s){
+  if(s.isETF)return{score:null,completeness:0,label:'ETF 不適用',breakdown:[],note:'ETF 不是單一公司，公司制度分不適用，標未知。'};
+  const items=[];
+  const add=(label,points,max,evidence)=>items.push({label,points,max,evidence:evidence||'未知（公開欄位未抓到）'});
+  add('公司基本資料',s.profile?10:0,10,s.profile?((s.profile.fullName||s.name)+'｜董事長 '+(s.profile.chairman||'未知')):null);
+  add('簽證會計師事務所',s.profile&&s.profile.accountingFirm?10:0,10,s.profile&&s.profile.accountingFirm);
+  add('董事長未兼任總經理',s.chairDualRole?(s.chairDualRole.includes('未')?15:0):0,15,s.chairDualRole?(s.chairDualRole+(s.chairDualRole.includes('未')?'，監督與執行分工較清楚':'，決策集中、制衡較弱')):null);
+  const b=s.board,indPct=(b&&b.seats&&b.independentSeats!=null)?b.independentSeats/b.seats*100:null;
+  add('獨立董事比例',indPct==null?0:indPct>=50?20:indPct>=33.3?14:indPct>0?8:0,20,indPct==null?null:('獨立董事 '+b.independentSeats+'/'+b.seats+' 席（'+round(indPct,1)+'%）'));
+  add('董事會出席率',b&&b.attendancePct!=null?(b.attendancePct>=90?10:b.attendancePct>=80?7:b.attendancePct>=70?4:0):0,10,b&&b.attendancePct!=null?('出席率 '+b.attendancePct+'%'):null);
+  const c=s.committees;
+  add('審計委員會',c&&c.auditSeats>0?(c.auditAttendancePct!=null&&c.auditAttendancePct>=90?15:11):0,15,c&&c.auditSeats>0?('審計委員會 '+c.auditSeats+' 席、出席率 '+(c.auditAttendancePct??'未知')+'%'):null);
+  add('薪酬委員會',c&&c.compSeats>0?(c.compIndependentSeats>=c.compSeats?10:7):0,10,c&&c.compSeats>0?('薪酬委員會 '+c.compSeats+' 席（獨立董事 '+(c.compIndependentSeats??'未知')+' 席）'):null);
+  add('已揭露治理規程',s.govRules&&s.govRules.length?10:0,10,s.govRules&&s.govRules.length?(s.govRules.length+' 項規程'):null);
+  const score=items.reduce((n,x)=>n+x.points,0);
+  const known=items.filter(x=>!x.evidence.startsWith('未知')).length;
+  const completeness=Math.round(known/items.length*100);
+  const label=completeness<50?'證據不足，不能判定':score>=80?'證據較完整、形式監督較強':score>=60?'證據中等，仍有未知':score>=40?'證據偏弱，先查未知項目':'證據很少，不能判定制度好壞';
+  return{score,completeness,label,breakdown:items,note:'制度證據分只看公開欄位有沒有證據（基本資料、會計師、未兼任、獨董、出席率、委員會、規程），查不到給0分並標未知；分數高不保證制度真的好，治理評鑑/裁罰/責任制仍未知。'};
+}
+function dataWarnings(s){
+  const r=[];
+  if(s.yield!=null&&s.yield>12&&s.yield<=20)r.push('殖利率偏高 '+round(s.yield,2)+'%（12–20%，先查配息來源，不當穩定配息）');
+  if(s.pe!=null&&s.pe>60&&s.pe<=200)r.push('本益比極高 '+round(s.pe,1)+' 倍');
+  if(s.pb!=null&&s.pb>10&&s.pb<=30)r.push('股價淨值比極高 '+round(s.pb,2)+' 倍');
+  if(s.revYoY!=null&&Math.abs(s.revYoY)>100&&Math.abs(s.revYoY)<=250)r.push('月營收年增幅度很大 '+round(s.revYoY,1)+'%（先查基期）');
+  if(s.volume!=null&&s.volume>0&&s.volume<200000)r.push('成交量偏低（流動性風險）');
+  if(s.rangePct!=null&&s.rangePct>=6)r.push('單日震幅大 '+round(s.rangePct,2)+'%');
+  if(!s.isETF&&!s.industry)r.push('產業別未知');
+  if(s.pe==null&&!s.isETF)r.push('本益比未知（可能虧損或未揭露）');
+  return r;
+}
+function dataQuality(s){
+  const fields=[s.date,s.close,s.volume,s.value,s.pe,s.pb,s.yield,s.revYoY,s.revCumYoY,s.industry,s.profile,s.board,s.committees,s.labor];
+  const have=fields.filter(v=>v!=null&&v!=='').length;
+  const completeness=Math.round(have/fields.length*100);
+  const anomalies=anomalyReasons(s);
+  return{completeness,anomalies,warnings:dataWarnings(s),
+    level:anomalies.length?'異常攔截':completeness>=80?'資料較完整':completeness>=55?'資料中等':'資料不足',
+    note:anomalies.length?'有異常值，已排除於每日3支與精選，未查清前不當優勢。':'完整度只代表公開欄位齊不齊，不代表股票好壞；缺資料不給中性分冒充。'};
+}
+
 function buildDetail(s,realtime){
   const isETF=!!s.isETF;
   const quote={date:rocDate(s.date),dateRaw:s.date||null,open:s.open??null,high:s.high??null,low:s.low??null,close:s.close??null,prevClose:s.prevClose??null,change:s.change??null,changePct:s.changePct??null,volumeShares:s.volume??null,volumeLots:s.volume!=null?Math.round(s.volume/1000):null,value:s.value??null,transactions:s.transactions??null,rangePct:s.rangePct??null,closePos:s.closePos??null,lotCost:s.lotCost??null,
@@ -164,7 +207,7 @@ function buildDetail(s,realtime){
   else if(!isETF)govUnknown.push('治理規程清單公開欄位未抓到，標未知。');
   govUnknown.push('公司治理評鑑名次/分數、內部控制缺失、裁罰紀錄本頁未納入，不能宣稱制度排名好或壞。');
   const govScore=(s.board&&s.committees&&s.chairDualRole)?'證據較完整':(govEvidence.length>=2?'部分證據':'資料不足');
-  const governance={verdict:govScore+'：只能依下列公開證據判讀，不能一句話斷定制度好不好',evidence:govEvidence,unknowns:govUnknown};
+  const govS=governanceScore(s);const governance={verdict:govScore+'：只能依下列公開證據判讀，不能一句話斷定制度好不好',score:govS.score,completeness:govS.completeness,label:govS.label,breakdown:govS.breakdown,scoreNote:govS.note,evidence:govEvidence,unknowns:govUnknown};
   const laborEvidence=[];
   if(s.labor){
     const l=s.labor;
@@ -199,14 +242,30 @@ function analyze(s,realtime=null){
     scenarios:{bull:'營收延續成長且量能放大，評價有上修空間。',base:'營收持平、估值不變，股價以區間震盪為主。',bear:'營收轉弱或大盤修正，高估值與弱趨勢會先被賣。'},
     disclaimer:'公開資料整理，不是買賣建議、不保證獲利。'};
 }
-function publicStock(s){const{...x}=s;return x}
+function publicStock(s){const{profile,board,committees,labor,govRules,_q,...x}=s;return x}
+function slimStock(s){return{code:s.code,name:s.name,market:s.market,industry:s.industry||null,close:s.close??null,changePct:s.changePct??null,score:s.score??null,isETF:!!s.isETF,lotCost:s.lotCost??null,anomalies:s.anomalies||[],gov:s.gov?{score:s.gov.score,completeness:s.gov.completeness,label:s.gov.label}:null,quality:s.quality?{completeness:s.quality.completeness,level:s.quality.level}:null}}
 function tickSize(price){return price<10?0.01:price<50?0.05:price<100?0.1:price<500?0.5:price<1000?1:5}
 function tickRound(price){if(price==null||!Number.isFinite(price))return null;const t=tickSize(price);return round(Math.round(price/t)*t,2)}
-function anomalyReasons(s){const r=[];if(s.close!=null&&s.close<=0)r.push('股價異常');if(s.high!=null&&s.low!=null&&s.high<s.low)r.push('高低價異常');if(s.yield!=null&&(s.yield<0||s.yield>20))r.push('殖利率異常 '+round(s.yield,2)+'%');if(s.revYoY!=null&&Math.abs(s.revYoY)>250)r.push('月營收年增異常 '+round(s.revYoY,1)+'%');if(s.revCumYoY!=null&&Math.abs(s.revCumYoY)>250)r.push('累計營收年增異常 '+round(s.revCumYoY,1)+'%');if(s.pb!=null&&(s.pb<=0||s.pb>30))r.push('股價淨值比異常 '+round(s.pb,2));if(s.pe!=null&&s.pe>200)r.push('本益比異常 '+round(s.pe,1));if(s.changePct!=null&&Math.abs(s.changePct)>10.5)r.push('漲跌幅異常 '+round(s.changePct,2)+'%（可能新上市/處置/資料口徑）');if(s.volume!=null&&s.volume<=0)r.push('成交量為0');return r}
+function anomalyReasons(s){const r=[];
+  if(s.close!=null&&s.close<=0)r.push('股價異常');
+  if(s.open!=null&&s.open<=0)r.push('開盤價異常');
+  if(s.high!=null&&s.low!=null&&s.high<s.low)r.push('高低價異常');
+  if(s.close!=null&&s.high!=null&&s.close>s.high*1.001)r.push('收盤高於最高價（資料口徑異常）');
+  if(s.close!=null&&s.low!=null&&s.low>0&&s.close<s.low*0.999)r.push('收盤低於最低價（資料口徑異常）');
+  if(s.yield!=null&&(s.yield<0||s.yield>20))r.push('殖利率異常 '+round(s.yield,2)+'%');
+  if(s.revYoY!=null&&Math.abs(s.revYoY)>250)r.push('月營收年增異常 '+round(s.revYoY,1)+'%');
+  if(s.revCumYoY!=null&&Math.abs(s.revCumYoY)>250)r.push('累計營收年增異常 '+round(s.revCumYoY,1)+'%');
+  if(s.pb!=null&&(s.pb<=0||s.pb>30))r.push('股價淨值比異常 '+round(s.pb,2));
+  if(s.pe!=null&&s.pe>200)r.push('本益比異常 '+round(s.pe,1));
+  if(s.changePct!=null&&Math.abs(s.changePct)>10.5)r.push('漲跌幅異常 '+round(s.changePct,2)+'%（可能新上市/處置/資料口徑）');
+  if(s.volume!=null&&s.volume<=0)r.push('成交量為0');
+  if(s.volume>0&&s.value!=null&&s.value<=0)r.push('有成交量但成交金額為0（資料異常）');
+  if(s.volume>0&&s.value>0&&s.close>0){const avg=s.value/s.volume;if(Math.abs(avg-s.close)/s.close>0.25)r.push('成交均價與收盤價差距過大（均價約 '+round(avg,2)+' 元，先查資料口徑）')}
+  return r}
 function isAnomalous(s){return anomalyReasons(s).length>0}
 function evidenceComplete(s){const sig=signals(s);const real=sig.strengths.filter(x=>!x.title.includes('證據不足'));return{ok:real.length>=2&&s.revYoY!=null&&s.revCumYoY!=null&&s.pe!=null&&s.pb!=null&&s.yield!=null&&s.volume!=null&&s.value!=null&&!!s.industry&&!!s.date,realStrengths:real.length}}
 function dailyPicks(pool){
-  const cand=pool.filter(s=>s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=500000&&(s.value||0)>=10000000&&s.pe>0&&s.pe<=30&&s.revYoY!=null&&s.revYoY>-5&&s.revCumYoY!=null&&s.revCumYoY>-5&&!isAnomalous(s)&&evidenceComplete(s).ok&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
+  const cand=pool.filter(s=>s.close>=10&&s.close<=300&&s.lotCost<=300000&&(s.volume||0)>=500000&&(s.value||0)>=10000000&&s.pe>0&&s.pe<=30&&(s.yield==null||s.yield<=12)&&s.revYoY!=null&&s.revYoY>-5&&s.revCumYoY!=null&&s.revCumYoY>-5&&!isAnomalous(s)&&evidenceComplete(s).ok&&(s.changePct==null||s.changePct<8)&&(s.rangePct==null||s.rangePct<9));
   const ranked=cand.map(s=>{const d=score(s);const composite=Math.round(d.growth*.35+d.valuation*.3+d.trend*.2+d.liquidity*.15);
     const reasons=[];
     if(s.revYoY>=10)reasons.push(`月營收年增 ${round(s.revYoY,1)}%`);
@@ -227,6 +286,17 @@ function dailyPicks(pool){
   return out;
 }
 function poolFor(data){return data.stocks.filter(s=>!s.isETF&&/^\d{4}$/.test(s.code)&&s.close>=10&&s.close<=300&&(s.volume||0)>=300000)}
+function newsImpactForStock(code){
+  const fresh=newsCache&&Date.now()-newsCacheAt<15*60*1000;
+  if(!fresh){loadNews().catch(()=>{});return{status:'loading',label:'新聞影響載入中',counts:{偏利多:0,偏利空:0,中性:0},items:[],note:'新聞還在抓，稍後自動補上；查不到不亂猜。'}}
+  const all=[...(newsCache.domestic||[]),...(newsCache.foreign||[])];
+  const hits=all.filter(n=>(n.affectedStocks||[]).some(x=>x.code===code));
+  const counts={偏利多:hits.filter(x=>x.impact==='偏利多').length,偏利空:hits.filter(x=>x.impact==='偏利空').length,中性:hits.filter(x=>x.impact==='中性').length};
+  if(!hits.length)return{status:'none',label:'今日新聞未直接提到',counts,items:[],note:'今日台灣/外國新聞清單沒有直接提到這支或其產業代表，不代表沒影響，標未知。'};
+  const label=counts['偏利多']>counts['偏利空']?'新聞偏利多':counts['偏利空']>counts['偏利多']?'新聞偏利空':'新聞中性/方向未明';
+  return{status:'hit',label,counts,items:hits.slice(0,3).map(n=>({title:n.title,source:n.source,impact:n.impact,publishedTaipei:n.publishedTaipei,link:n.link})),note:'依今日新聞影響股票比對，只是可能受影響，不保證漲跌。'};
+}
+
 async function board(data,unlocked=false,owner=false){
   const pool=poolFor(data);
   const used=new Set();
@@ -238,7 +308,7 @@ async function board(data,unlocked=false,owner=false){
     {key:'trend',title:'今日強勢（小心追高）',desc:'今日漲幅、收盤位置與成交量一起看',items:pick(s=>(s.changePct!=null&&s.changePct>0&&s.changePct<8&&!isAnomalous(s))?s.changePct*10+(s.closePos||0)*0.3+Math.log10(s.volume||1)*5:null,s=>`今日漲 ${round(s.changePct,2)}%、收盤位置 ${s.closePos??'—'}%，買盤態度積極；追高前先看壓力位。`)},
   ];
   const daily=dailyPicks(pool);
-  const shownDaily=daily.map(s=>({...s,locked:false,free:true}));
+  const shownDaily=daily.map(s=>({...s,locked:false,free:true,newsImpact:newsImpactForStock(s.code)}));
   const shownCats=cats;
   await misBatch([...shownDaily,...cats.flatMap(c=>c.items)]);const ms=marketStatus();return{unlocked:true,free:true,owner:!!owner,marketStatus:ms,dataDateLabel:'收盤資料日期 上市 '+(data.dataDates?.['上市']||'未知')+'／上櫃 '+(data.dataDates?.['上櫃']||'未知')+(ms.isOpen?'；盤中另顯示MIS約5秒延遲行情':'；目前'+ms.label+'，顯示最近交易日收盤')+'；抓取時間 '+taipeiDateStr(new Date(data.fetchedAt))+' '+taipeiTimeStr(new Date(data.fetchedAt))+'（台北）',paywall:null,daily3:shownDaily,categories:shownCats,total:cats.reduce((n,c)=>n+c.items.length,0),screened:pool.length,dataDate:data.dataDate,dataDates:data.dataDates,universe:data.universe,fetchedAt:data.fetchedAt,warnings:data.warnings,
     rule:'完全免費使用：註冊後每日3支、精選12與搜尋分析全部開放。只挑股價 10–300 元、一張 30 萬元內、成交量達門檻的股票，避開天價股與水餃股。精選是值得研究，不是叫你買；非投資建議、不保證獲利。'};
@@ -495,8 +565,9 @@ const server=http.createServer(async(req,res)=>{
       const freeCode=(dailyPicks(poolFor(data))[0]||{}).code||null;
       if(u.pathname==='/api/board')return sendJSON(res,await board(data,unlocked,isOwner(req,u)));
       if(u.pathname==='/api/search'){const q=(u.searchParams.get('q')||'').trim().toLowerCase();
-        let items=data.stocks.filter(s=>!q||s.code.toLowerCase().includes(q)||s.name.toLowerCase().includes(q)).slice(0,30).map(s=>({...publicStock(s),locked:false}));
-        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...publicStock(m),locked:false}]}return sendJSON(res,{items,unlocked:true,free:true,paywall:null,warnings:data.warnings,dataDate:data.dataDate,dataDates:data.dataDates,fetchedAt:data.fetchedAt,marketStatus:marketStatus()})}
+        const rank=s=>{if(!q)return 9;if(s.code.toLowerCase()===q)return 0;if(s.code.toLowerCase().startsWith(q))return 1;if(s.name.toLowerCase()===q)return 2;if(s.name.toLowerCase().startsWith(q))return 3;if(s.name.toLowerCase().includes(q))return 4;if((s.industry||'').toLowerCase().includes(q))return 5;return 9};
+        let items=data.stocks.filter(s=>!q||(s._q||'').includes(q)).map(s=>[rank(s),s]).filter(([r])=>r<9).sort((a,b)=>a[0]-b[0]||(b[1].value||0)-(a[1].value||0)).slice(0,20).map(([,s])=>({...slimStock(s),locked:false}));
+        if(!items.length&&/^[0-9A-Za-z]{4,6}$/.test(q)){const m=await misStock(q.toUpperCase());if(m)items=[{...slimStock(m),locked:false}]}return sendJSON(res,{items,unlocked:true,free:true,paywall:null,warnings:data.warnings,dataDate:data.dataDate,dataDates:data.dataDates,fetchedAt:data.fetchedAt,marketStatus:marketStatus()})}
       if(u.pathname==='/api/analyze'){const code=(u.searchParams.get('code')||'').trim();
         let s=data.byCode.get(code)||data.stocks.find(x=>x.name===code);if(!s&&/^[0-9A-Za-z]{4,6}$/.test(code))s=await misStock(code.toUpperCase());
         if(!s)return sendJSON(res,{error:'找不到這檔股票，請確認代號或名稱'},404);
@@ -506,7 +577,7 @@ const server=http.createServer(async(req,res)=>{
     let p=u.pathname==='/'?'/index.html':decodeURIComponent(u.pathname);
     const file=path.normalize(path.join(PUB,p));
     if(!file.startsWith(PUB)||!fs.existsSync(file)||fs.statSync(file).isDirectory()){res.writeHead(404,{'Content-Type':'text/plain; charset=utf-8'});return res.end('Not found')}
-    res.writeHead(200,{'Content-Type':MIME[path.extname(file)]||'application/octet-stream','Cache-Control':'no-cache'});
+    const ext=path.extname(file);res.writeHead(200,{'Content-Type':MIME[ext]||'application/octet-stream','Cache-Control':ext==='.html'?'no-cache':'public, max-age=3600'});
     fs.createReadStream(file).pipe(res);
   }catch(e){sendJSON(res,{error:'伺服器錯誤：'+e.message},500)}
 });
